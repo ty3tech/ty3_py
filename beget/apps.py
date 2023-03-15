@@ -1,7 +1,7 @@
 import sys
 from os import path
 from beget.config import AppSettings
-from begotten_pi.beget_py.beget.comm import ConsoleLogWriter, ILogWriter
+from beget.logging import ConsoleLogWriter, ILogWriter
 
 
 class Application:
