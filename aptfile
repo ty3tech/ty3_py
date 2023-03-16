@@ -1,0 +1,13 @@
+#https://github.com/seatgeek/bash-aptfile
+
+update
+
+package "libhidapi-hidraw0"
+package "libmbedcrypto3"
+package "libmbedtls12"
+package "libmbedx509-0"
+package "libqt5core5a"
+package "libqt5gui5"
+package "libqt5gui5-gles"
+package "libqt5widgets5"
+package "libusb-1.0-0"
