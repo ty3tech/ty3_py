@@ -2,41 +2,41 @@ import traceback
 from beget.apps import app
 from beget.core import AutoEnum, InterfaceError, print_ex
 from beget.logging import INotificationService
-from etext import send_sms_via_email
-from etext.providers import PROVIDERS
+# from etext import send_sms_via_email
+# from etext.providers import PROVIDERS
 # import pywhatkit
 import boto3
 from botocore import crt, awsrequest
 import json
 
-PROVIDERS['Movistar'] = {
-    'sms': 'correo.movistar.net',
-    'mms_support': False
-}
+# PROVIDERS['Movistar'] = {
+#     'sms': 'correo.movistar.net',
+#     'mms_support': False
+# }
 
 
-class SmsSender:
-    def __init__(self, settings = None):
-        self.settings = settings or app.settings
+# class SmsSender:
+#     def __init__(self, settings = None):
+#         self.settings = settings or app.settings
 
-    @property
-    def sms_provider(self): 
-        return self.settings['sms_provider']
+#     @property
+#     def sms_provider(self): 
+#         return self.settings['sms_provider']
 
-    @property
-    def smtp_username(self): 
-        return self.settings['smtp_username']
+#     @property
+#     def smtp_username(self): 
+#         return self.settings['smtp_username']
 
-    @property
-    def smtp_password(self): 
-        return self.settings['smtp_password']
+#     @property
+#     def smtp_password(self): 
+#         return self.settings['smtp_password']
 
-    @property
-    def smtp_server(self): 
-        return self.settings['smtp_server']
+#     @property
+#     def smtp_server(self): 
+#         return self.settings['smtp_server']
 
-    def send_sms(self, phone_number: str, message: str, subject: str):
-        send_sms_via_email(phone_number, message, self.sms_provider, (self.smtp_username, self.smtp_password), subject)
+#     def send_sms(self, phone_number: str, message: str, subject: str):
+#         send_sms_via_email(phone_number, message, self.sms_provider, (self.smtp_username, self.smtp_password), subject)
 
 
 # class WhatsAppSender:
@@ -46,9 +46,6 @@ class SmsSender:
 #     def send_group_message(self, group_id: str, message: str):
 #         pywhatkit.sendwhatmsg_to_group_instantly(group_id, message, wait_time = 60, tab_close = True)
 
-
-    
-    
 
 
 
