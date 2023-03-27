@@ -1,8 +1,7 @@
 import sys
 from os import path
-from beget.config import AppSettings
-from beget.logging import ConsoleLogWriter, ILogWriter
-
+from beget.core.config import AppSettings
+from beget.core.logging import ConsoleLogWriter, ILogWriter
 
 class Application:
     current = None

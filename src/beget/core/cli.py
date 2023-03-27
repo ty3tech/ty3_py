@@ -2,7 +2,7 @@ import sys
 from argparse import _SubParsersAction, ArgumentError, ArgumentParser, BooleanOptionalAction, Namespace
 import traceback
 import inspect
-from beget.apps import Application
+from beget.core.apps import Application
 
 
 class CliParser(ArgumentParser):

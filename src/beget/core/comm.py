@@ -1,7 +1,7 @@
 import traceback
-from beget.apps import app
-from beget.core import AutoEnum, InterfaceError, print_ex
-from beget.logging import INotificationService
+from beget.core.apps import app
+from beget.core.core import AutoEnum, InterfaceError, print_ex
+from beget.core.logging import INotificationService
 # from etext import send_sms_via_email
 # from etext.providers import PROVIDERS
 # import pywhatkit
