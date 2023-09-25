@@ -1,4 +1,4 @@
-from beget.core.core import AutoEnum, InterfaceError, print_ex
+from beget.core.types import AutoEnum, InterfaceError, print_ex
 
 
 class INotificationService:
