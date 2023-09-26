@@ -44,15 +44,15 @@ class ILogWriter(INotificationService):
         
     def write(self, sev: LogSeverities, msg_or_ex: object, ex: Exception = None, source: object = None, *args, **kwargs):
         try:
-            if self.min_sev.value is None or sev >= self.min_sev.value:
-                if source is not str:
+            if self.min_sev.value is None or sev.value >= self.min_sev.value:
+                if not isinstance(source, str):
                     source = (source or self.source or self).__class__
-                
-                if msg_or_ex is str:
+                    
+                if isinstance(msg_or_ex, str):
                     self._write(source, sev, msg_or_ex, ex, *args, **kwargs)
-                elif msg_or_ex is Exception:
+                elif isinstance(msg_or_ex, Exception):
                     self._write(source, sev, msg_or_ex.message, ex or msg_or_ex, *args, **kwargs)
-                elif ex is Exception:
+                elif isinstance(ex, Exception):
                     self._write(source, sev, ex.message, ex, *args, **kwargs)
                 else:
                     raise ValueError(f'Must provide a message string or exception')
