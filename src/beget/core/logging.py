@@ -1,3 +1,4 @@
+import json
 from beget.core.types import AutoEnum, InterfaceError, print_ex
 
 
@@ -9,6 +10,7 @@ class INotificationService:
 class LogSeverities(AutoEnum):
     DEBUG = ()
     INFO = ()
+    NOTICE = ()
     WARN = ()
     ERROR = ()
     CRITICAL = ()
@@ -24,6 +26,9 @@ class ILogWriter(INotificationService):
     
     def info(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
         self.write(LogSeverities.INFO, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
+        
+    def notice(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
+        self.write(LogSeverities.NOTICE, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
         
     def warn(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
         self.write(LogSeverities.WARN, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
