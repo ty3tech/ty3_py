@@ -44,7 +44,7 @@ class ILogWriter(INotificationService):
         
     def write(self, sev: LogSeverities, msg_or_ex: object, ex: Exception = None, source: object = None, *args, **kwargs):
         try:
-            if self.min_sev is None or sev >= self.min_sev:
+            if self.min_sev.value is None or sev >= self.min_sev.value:
                 if source is not str:
                     source = (source or self.source or self).__class__
                 
