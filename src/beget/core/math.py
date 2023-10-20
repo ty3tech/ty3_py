@@ -8,7 +8,7 @@ def clamp(n, min, max):
     
 def min(*n):
     m = None
-    for i in len(n):
+    for i in range(len(n)):
         if m is None or n[i] < m:
             m = n[i]
             
@@ -16,7 +16,7 @@ def min(*n):
 
 def max(*n):
     m = None
-    for i in len(n):
+    for i in range(len(n)):
         if m is None or n[i] > m:
             m = n[i]
             
