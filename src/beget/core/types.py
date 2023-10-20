@@ -5,7 +5,7 @@ from typing import Callable
 
 class InterfaceError(Exception):
     ### An abstract method on an interface or class is not implemented.
-    def __init__(self, unimplemented_function: Callable = None):
+    def __init__(self, unimplemented_function: Callable):
         super().__init__(f'Method TODO.{unimplemented_function.__name__} is not implemented')
 
 
