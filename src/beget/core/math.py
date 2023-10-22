@@ -27,3 +27,6 @@ def seq(i, min, max):
         return min
     else:
         return i
+    
+def avg(*n) -> float:
+    return sum(n) / len(n)
