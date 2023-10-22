@@ -21,3 +21,9 @@ def max(*n):
             m = n[i]
             
     return m
+
+def seq(i, min, max):
+    if i > max:
+        return min
+    else:
+        return i
