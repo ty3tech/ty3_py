@@ -11,10 +11,4 @@ packages=find_namespace_packages('beget.*'),
 # packages=find_packages(),
 package_dir={"":"src"},
 # packages=['beget'],
-install_requires=[
-        # 'etext',
-        'botocore',
-        'boto3',
-        'mysql-connector',
-    ],
 zip_safe=False)
