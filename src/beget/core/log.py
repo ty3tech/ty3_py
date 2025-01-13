@@ -1,0 +1,186 @@
+from calendar import c
+from operator import ne
+import traceback
+import sys
+import os
+from types import FrameType, TracebackType
+import click
+from typing import Optional, TextIO
+from enum import Enum
+
+# https://gist.github.com/fnky/458719343aabd01cfb17a3a4f7296797
+class AnsiColors(Enum):
+    RESET = '\033[0m'
+    DEFAULT = '\033[0m'
+    YELLOW = '\033[0;33m'
+    RED = '\033[1;31m'
+    
+class LogSeverities(Enum):
+    ERROR = 0
+    WARN = 1
+    INFO = 2
+    VERBOSE = 3
+    DEBUG = 4
+    NONE = 1000
+
+
+log_threshold: LogSeverities = LogSeverities.INFO
+silent = False
+spacer = "   "
+d = 0
+__depth_section_chars = [("*", "#"), ("+", "-"), (",", ".")]
+
+section_stack = []
+
+def __get_terminal_width():
+    try:
+        return os.get_terminal_size().columns
+    except:
+        return 60
+
+def __space(d: int):
+    return spacer * d
+
+def __print(msg: str, color: AnsiColors=None, newline: Optional[str]='\n', io: TextIO=None) -> None:
+    if not silent:
+        if color:
+            msg = f'{__space(d)}%s%s%s' % (color.value, msg, AnsiColors.RESET.value)
+        else:
+            msg = f'{__space(d)}{msg}'
+
+        if click:
+            click.echo(msg, file=io, nl=newline, color=color)
+        else:
+            print(msg, end=newline, file=io, flush=True)
+        
+def __change_color(color: AnsiColors, io: TextIO=None, newline=None) -> None:
+    __print("", color=color, io=io, newline=newline)
+
+def indent(amt):
+    global d
+    d += amt
+    if d < 0:
+        d = 0
+
+def indent_to(val):
+    global d
+    d = val
+    if d < 0:
+        d = 0
+
+def h1(msg):
+    log(f"\n\n*********************** {msg} **************************")
+
+def h2(msg):
+    log(f"\n............ {msg} ............")
+
+def begin_section(title, ignore_depth=False):
+    log(f"begin_section depth: {d}")
+    col = __get_terminal_width() - 8
+    
+    log_newline()
+    depth_char = __depth_section_chars[0] if ignore_depth else \
+                    __depth_section_chars[d] if d < len(__depth_section_chars) else \
+                    __depth_section_chars[-1]
+    log(depth_char[0] * col)
+    title_str = f"|        BEGIN[: {title} :]"
+    log(title_str + " " * (col - len(title_str) - 1) + "|")
+    log(depth_char[0] * col)
+    indent(1)
+    global section_stack
+    section_stack.append(title)
+
+def end_section(title=None, ignore_depth=False):
+    indent(-1)
+    col = __get_terminal_width() - 8
+
+    global section_stack
+    prev_title = section_stack.pop()
+    
+    if title and title != prev_title:
+        throw(f"end_section: title mismatch: {title} != {prev_title}")
+        
+    _, depth_char = __depth_section_chars[0] if ignore_depth else \
+                    __depth_section_chars[d] if d < len(__depth_section_chars) else \
+                    __depth_section_chars[-1]
+        
+    log(depth_char * col)
+    title_str = f"|        END[: {title} :]"
+    log(title_str + " " * (col - len(title_str) - 1) + "|")
+    log(depth_char * col)
+    log_newline()
+    
+def log_newline(newline: Optional[str]='\n', io: TextIO=None):
+    if not silent:
+        __print("", newline=newline, io=io)
+
+def log(msg = "", color: AnsiColors=None, newline: Optional[str]='\n', io: TextIO=None):
+    if not silent:
+        if msg != None and len(msg) > 0:
+            __print(f"{__space(d)}{msg}", color=color, newline=newline, io=io)
+        else:
+            __print("(empty)", color=color, newline=newline, io=io)
+
+def verbose(msg):
+    if not silent:
+        __print(f"VERBOSE: {msg}")
+
+def info(msg):
+    if not silent:
+        __print(f"INFO: {msg}")
+
+def warn(msg):
+    if not silent:
+        __print(f"WARN: {msg}", color=AnsiColors.YELLOW)
+        
+def __print_exception(ex: Exception, trace=None, print_stack = False, io: TextIO=None):
+    if trace:
+        ex = ex.with_traceback(trace)
+    else:
+        ex = ex.with_traceback(sys.exc_info()[2])
+        
+    if isinstance(ex, ExceptionGroup):
+        for e in ex.exceptions:
+            __print_exception(e, io=io, trace=trace, print_stack=False)
+    else:
+        __print(f"ERROR: {str(ex)}", color=AnsiColors.RED, io=io)
+        
+    # TODO: review this, many ways to do this and not sure which is best
+    if trace and not silent:
+        __change_color(AnsiColors.YELLOW)
+        traceback.print_tb(trace)
+        __change_color(AnsiColors.RESET)
+    elif print_stack and not silent:
+        exc_type, exc_value, exc_traceback = sys.exc_info()
+        lines = traceback.format_exception(exc_type, exc_value, exc_traceback, limit=8)
+        for line in lines:
+            for subline in line.split("\n"):
+                if subline:
+                    __print(subline, AnsiColors.YELLOW, io=io)
+        
+def error(msg_or_ex: str | Exception, ex: Exception=None, trace=None, print_stack = True):
+    if not isinstance(msg_or_ex, Exception):
+        msg = str(msg_or_ex)
+        msg_or_ex = Exception(msg_or_ex)
+    else:
+        msg = str(msg_or_ex)
+        
+    if ex:
+        msg_or_ex = ExceptionGroup(msg, [msg_or_ex, ex])
+            
+    __print_exception(msg_or_ex, trace=trace, print_stack=print_stack, io=sys.stdout)
+
+def throw(msg_or_ex: str | Exception, trace=None, print_stack = True):
+    error(msg_or_ex, trace=trace, print_stack=print_stack)
+
+    if isinstance(msg_or_ex, BaseException):
+        raise msg_or_ex
+    else:
+        raise Exception(msg_or_ex)
+
+def set_log_level(threshold: LogSeverities):
+    global log_threshold
+    global silent
+    
+    log_threshold = threshold
+    silent = threshold == LogSeverities.NONE

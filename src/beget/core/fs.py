@@ -1,0 +1,827 @@
+import enum
+import threading
+import asyncio
+from .__init__ import is_null_or_empty
+from .log import *
+from io import TextIOWrapper
+from genericpath import exists
+import os
+import pathlib
+import traceback
+import shutil
+from typing import Callable, Dict, Union, Set
+
+
+PATH_TYPE_FILE = "$PATH_TYPE_FILE$"
+PATH_TYPE_DIR = "$PATH_TYPE_DIR$"
+
+
+class PathRel(enum.Enum):
+    ABSOLUTE = 0
+    RELATIVE = 1
+    NAME = 2
+
+spacer = "    "
+
+
+class PathNode:
+    pass
+
+PathType = Union[str, PathNode, pathlib.Path]
+
+
+
+
+
+class PathNode:
+    INCLUDE_EXT_DOT = True
+    
+    @staticmethod
+    def _get_path(node: PathType) -> pathlib.Path:
+        if isinstance(node, PathNode):
+            return node.path
+        elif isinstance(node, str):
+            return pathlib.Path(node)
+        elif isinstance(node, pathlib.Path):
+            return node
+        else:
+            error(f"invalid path node type: {node}")
+            return None
+
+    class __PathNodeIterator:
+        def __init__(self, node):
+            self.node = node
+            self.index = 0
+        
+        def __next__(self):
+            if self.index < len(self.node.children):
+                result = self.node.children[self.index]
+                self.index += 1
+                return result
+            else:
+                raise StopIteration
+    
+    
+    def __init__(self, path: PathType, is_parent_dir = False, root_dir: PathNode | None = None):
+        path = PathNode._get_path(path)
+            
+        self.__root_dir = root_dir
+            
+        if not os.path.isabs(path):
+            path = pathlib.Path(self.root_dir.path, path)
+            
+        if isinstance(path, str):
+            path =  pathlib.Path(path)
+        
+        self.__path = path
+        self.__is_parent_dir = is_parent_dir
+        self.__parent = None
+        self.__parents = None
+        self.__children = None
+        
+        if self.exists:
+            if getattr(path, "stat"):
+                self.stats = path.stat()
+            elif getattr(path, "stats"):
+                self.stats = path.stats()
+    
+            self.size: int = self.stats.st_size
+        else:
+            self.stats = {}
+            self.size = 0
+            
+        parts = self.name.split(".")
+        if len(parts) > 1:
+            self.__ext = f".{parts[-1]}" if PathNode.INCLUDE_EXT_DOT else parts[-1]
+        else:
+            self.__ext = ""
+            
+        # self.ext: str = ext if (self.is_file or (not self.exists and ext is not None and ext != "")) else "/"
+        # self.rel_path: str = path
+        # self.full_path: str = f"{path}{'/' if not path.endswith('/') else ''}{self.name}"
+    
+    @property
+    def is_dir(self) -> bool:
+        if self.exists:
+            return self.__is_parent_dir or self.path.is_dir()
+        else:
+            return self.ext is None or self.ext == ""
+    
+    @property
+    def is_file(self) -> bool:
+        if self.exists:
+            return self.path.is_file()
+        else:
+            return self.ext is not None and self.ext != ""
+    
+    @property 
+    def name(self) -> str:
+        return self.path.name
+    
+    @property
+    def ext(self) -> str:
+        return self.__ext
+    
+    @property 
+    def name_without_ext(self) -> str:
+        if self.is_file:
+            return self.name.replace(f".{self.ext}", "")
+        else:
+            return self.name
+    
+    @property
+    def exists(self) -> bool:
+        return exists(self.path)
+    
+    @property 
+    def absolute(self) -> str:
+        return str(self.path.absolute())
+    
+    @property
+    def has_root(self) -> bool:
+        return self.__root_dir is not None
+        
+    @property 
+    def root_dir(self) -> "PathNode":
+        if self.__root_dir:
+            return self.__root_dir
+        else:
+            return get_cwd()
+    
+    @property 
+    def relative(self) -> str:
+        try:
+            rel = pathlib.Path.relative_to(self.path, self.root_dir.path, walk_up=True)
+            if rel is not None:
+                return str(rel)
+        except Exception as ex:
+            error(f"relative path error: {ex}")
+        return self.absolute
+    
+    @property
+    def path(self) -> pathlib.Path:
+        return self.__path
+    
+    @property
+    def parent(self) -> "PathNode":
+        if not self.__parent:
+            self.__parent = PathNode(self.path.parent, True, root_dir=self.__root_dir)
+        return self.__parent
+    
+    @property
+    def children(self) -> list["PathNode"]:
+        if not self.__children:
+            self.__children = []
+            if self.exists and self.is_dir:
+                for child in os.listdir(self.path):
+                    self.__children.append(PathNode(pathlib.Path(self.path, child), root_dir=self))
+        return self.__children
+    
+    @property
+    def parents(self) -> list["PathNode"]:
+        if not self.__parents:
+            self.__parents = list(map(lambda p: PathNode(p, True, self), self.path.parents))
+        return self.__parents
+    
+    @property
+    def dir(self) -> "PathNode":
+        if self.is_dir:
+            return self
+        else:
+            if not self.__parent:
+                self.__parent = PathNode(self.path.parent, root_dir=self.__root_dir)
+            return self.__parent
+    
+    def relative_to(self, other: PathType) -> str:
+        return str(self.path.relative_to(PathNode._get_path(other)))
+
+    # TODO: replaced with indexing operator, remove?
+    def sub(self, *paths):
+        return PathNode(pathlib.Path(self.dir.path, *paths))
+    
+    def walk(self, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
+        yield from walk(self, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)
+    
+    async def walk_async(self, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
+        await walk_async(self, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)
+    
+    
+    def rolling_file_increment(self):
+        i = 0
+        self.__path = pathlib.Path(os.path.join(self.parent.absolute, f"{self.name_without_ext}_{i}.{self.ext}"))
+        while self.exists:
+            i += 1
+            self.__path = pathlib.Path(os.path.join(self.parent.absolute, f"{self.name_without_ext}_{i}.{self.ext}"))
+            
+    def rename(self, new_name: str) -> bool:
+        new_path = pathlib.Path(self.path.parent, new_name)
+        if self.exists:
+            os.rename(self.path, new_path)
+        self.__path = new_path
+        return True
+            
+    def print(self, path_rel: PathRel, verbose = True) -> str:
+        if path_rel == PathRel.ABSOLUTE:
+            return self.absolute
+        elif path_rel == PathRel.RELATIVE:
+            return self.relative
+        elif path_rel == PathRel.NAME:
+            return self.name
+        else:
+            error(f"invalid path_rel: {path_rel}")
+            return self.absolute
+        
+        # return f"{self.absolute if path_rel == PathRel.ABSOLUTE else self.name}\t{self.size if verbose else ''}"
+
+    def find_file(self, file_names: PathType | list[PathType], rel_search_paths: PathType | list[PathType], 
+                find_multi = False, recursive = False) -> PathNode | list[PathNode] | None:
+        files = []
+        
+        if isinstance(file_names, str):
+            file_names = [file_names]
+            
+        if isinstance(rel_search_paths, str):
+            rel_search_paths = [rel_search_paths]
+        
+        for rel_path in rel_search_paths:
+            for file_name in file_names:
+                file = self[path(rel_path, file_name)]
+                if file.exists:
+                    if find_multi:
+                        files.append(file)
+                    else:
+                        return file
+                if recursive:
+                    result = path(rel_path).find_file(file_name, rel_search_paths, find_multi, recursive)
+                    
+                    if find_multi:
+                        files.extend(result)
+                    elif result != None:
+                        return result
+                
+        return files
+
+    def mkdir(self, mode = 511):
+        if not self.exists:
+            dirs = [self] if self.is_dir else []
+            next = self.parent
+            while not next.exists:
+                dirs.insert(0, next)
+                next = next.parent
+                
+            for dir in dirs:
+                os.mkdir(dir.path, mode)
+            return True
+        return False
+
+    def open(self, mode = "r"):
+        if (self.__file_op()):
+            if not self.exists:
+                self.create_file(self.name)
+            
+            return open(self.path, mode)
+        else:
+            error(f"path {self.absolute} is not a file")
+            return None
+    
+    def open_read(self, mode = "rt"):
+        return self.open(mode)
+    
+    def open_write(self, mode = "wt"):
+        return self.open(mode)
+
+    def open_file(self, file_name, mode = "a") -> TextIOWrapper:
+        if not self.__file_op():
+            return False
+        else:
+            return open(path(self, file_name).absolute, mode)
+        
+    def create_file(self, file_name = None, mode = "w") -> TextIOWrapper:
+        if self.__file_op():
+            if not self.exists:
+                self.mkdir()
+            return open(self.absolute, mode)
+        else:
+            if not file_name:
+                error(f"file_name required for create_file on dir: {self.absolute}")
+                return None
+            else:
+                return open(path(self, file_name).absolute, mode)
+            
+    def read_all(self) -> str:
+        if not self.__file_op():
+            return False
+        with open(self.path, "r") as file:
+            return file.read()
+    
+    def read_lines(self, strip_newlines = False) -> list[str]:
+        if not self.__file_op():
+            return False
+        with open(self.path, "r") as file:
+            lines = file.readlines()
+            if strip_newlines:
+                lines = list(map(lambda l: l.rstrip("\n"), lines))
+            return lines
+        
+    def replace_line(self, line_num: int, new_line: str):
+        if not self.__file_op():
+            return False
+        if not new_line.endswith("\n"):
+            new_line += "\n"
+        lines = self.read_lines()
+        lines[line_num] = new_line
+        with open(self.path, "w") as file:
+            file.writelines(lines)
+        return True
+        
+    # overwrite file with content, cre
+    def write(self, content: str) -> int:
+        if not self.__file_op():
+            return False
+        if not self.parent.exists:
+            self.parent.mkdir()
+        with open(self.path, "w") as file:
+            return file.write(content)
+        
+    def append(self, content: str) -> int:
+        if not self.__file_op():
+            return False
+        if not self.parent.exists:
+            self.parent.mkdir()
+        with open(self.path, "a") as file:
+            return file.write(content)
+        
+    def insert(self, content: str, line_index: int = 0, col_index: int = 0) -> int:
+        if not self.__file_op():
+            return False
+        if not self.parent.exists:
+            self.parent.mkdir()
+        existing = self.read_all()
+        ex_len = len(existing)
+        
+        last = 0
+        for l in range(line_index):
+            line_index = existing.find("\n", last)
+            if line_index == -1:
+                line_index = last - 1
+                break
+            last = line_index + 1
+        
+        for c in range(col_index):
+            if line_index + c > ex_len or existing[line_index + c] == "\n":
+                col_index = c
+                break
+        
+        insert_index = line_index + col_index
+        
+        self.write(existing[:insert_index] + content + existing[insert_index:])
+    
+    # TODO: should clear work on dirs? instead of empty_dir?
+    def clear(self, recursive: bool = False) -> bool:
+        if self.exists:
+            if self.is_dir:
+                for child in self.children:
+                    if recursive or child.is_file:
+                        child.rm(recursive=recursive)
+            else:
+                with open(self.path, "w") as file:
+                    file.write("")
+        self.__children = None
+        return True
+    
+    def save_as(self, dest: PathType, overwrite: bool = False, keep_original = True, recursive: bool = False) -> PathNode:
+        dest: PathNode = path(dest)
+        
+        if self.is_file:
+            if dest.exists and self.is_file != dest.is_file:
+                error(f"src {self} and dest {dest} must both a file")
+                return None
+        elif self.is_dir:
+            if dest.exists and self.is_dir != dest.is_dir:
+                error(f"src {self} and dest {dest} must both be a dir")
+                return None
+        
+        if self.is_dir and not recursive:
+            error(f"cannot copy dir {self.absolute} without recursive flag")
+            return None
+        else:
+            if not dest.parent.exists:
+                if not dest.parent.mkdir():
+                    error(f"failed to create parent dir to copy to: {dest.parent}")
+            
+            if self.is_file:
+                # copy single file
+                if dest.exists:
+                    if overwrite:
+                        verbose(f"removing existing file {dest}")
+                        if not dest.rm(recursive):
+                            error(f"failed to remove destination path: {dest}")
+                            return None
+                    else:
+                        error(f"cannot copy to {dest.absolute}, path exists and overwrite not specified")
+                        return None
+                    
+                verbose(f"copying file {self} to {dest}")
+                shutil.copyfile(self.path, dest.path)
+            elif self.is_dir:
+                # copy directory recursively
+                if dest.exists:
+                    # merge directories
+                    verbose(f"merging dir {self} with {dest}")
+                    for child in self.children:
+                        if recursive or child.is_file:
+                            child.copy_to(dest.path, overwrite=overwrite, recursive=recursive)
+                        else:
+                            verbose(f"skipping child dir {child} because recursive flag not set")
+                else:
+                    verbose(f"copying dir {self} to {dest}")
+                    shutil.copytree(self.path, dest.path, dirs_exist_ok=True)
+            else:
+                error(f"invalid path type: {self.absolute}, not is_file or is_dir")
+                return None
+            
+        self.__invalidate()
+        
+        if not keep_original:
+            self.rm(recursive=recursive)
+        
+        # return updated copy of dest_node
+        return path(dest.path)
+        
+        
+    # TODO: implement more options, ignore list, etc.
+    def copy_to(self, dest: PathType, overwrite: bool = False, recursive: bool = False) -> "PathNode":
+        dest = path(dest)
+        if dest.is_dir:
+            return self.save_as(path(dest, self.name), overwrite=overwrite, keep_original=True, recursive=recursive)
+        else:
+            return self.save_as(dest, overwrite=overwrite, keep_original=True, recursive=recursive)
+        
+    
+    # TODO: implement more options, ignore list, etc.
+    def move_to(self, dest_dir: PathType, overwrite: bool = False, recursive: bool = False) -> "PathNode":
+        if not dest_dir.is_dir:
+            error(f"destination path {dest_dir.absolute} is not a directory")
+            return None
+        
+        return self.save_as(path(dest_dir, self.name), overwrite=overwrite, keep_original=False, recursive=recursive)
+    
+    def rm(self, recursive: bool = False) -> bool:
+        if self.exists:
+            if self.is_dir:
+                if recursive:
+                    shutil.rmtree(self.path)
+                    self.__children = None
+                    return True
+                else:
+                    error("attempt to remove dir without recursive flag")
+            else:
+                os.remove(self.path)
+                self.__children = None
+                return True
+        return False
+
+    def __invalidate(self):
+        # invalidate any cached properties when anything changes
+        self.__children = None
+        # TODO: what else?
+    
+    def __file_op(self):
+        if self.exists:
+            if self.is_file:
+                return True
+            else:
+                error(f"path {self.absolute} is a dir")
+                return False
+        else:
+            return self.ext is not None and self.ext != ""
+    
+    def __dir_op(self):
+        if self.is_dir:
+            return True
+        else:
+            error(f"path {self.absolute} is a file")
+            return False
+    
+    def __delitem__(self, key):
+        # TODO: allow deleting files/subdirs through this interface?
+        pass
+
+    def __getitem__(self, key):
+        if self.is_dir:
+            if isinstance(key, str) or isinstance(key, pathlib.Path) or isinstance(key, PathNode):
+                return path(self, key, root_dir=self)
+            elif isinstance(key, int):
+                if key < len(self.children):
+                    return self.children[key]
+            
+        return None
+
+    def __setitem__(self, key, value):
+        # TODO: allow writing to files/subdirs through this interface?
+        pass
+
+    def __iter__(self):
+        return self.__PathNodeIterator(self)
+
+    def __str__(self) -> str:
+        return self.print(path_rel=PathRel.RELATIVE)
+    
+
+def __is_ignored(ignore, path: PathNode, check_parent_dirs=False):
+    if not path.is_file and not path.is_dir:
+        return True
+    if not path.name:
+        return True
+    
+    if not ignore or len(ignore) == 0:
+        return False
+    
+    if path.is_file and PATH_TYPE_FILE in ignore:
+        return True
+    # don't emit dirs if they are ignored as a type (PATH_TYPE_DIR), 
+    # but we should still keep walking them unless they are explicitely ignored by another rule.
+    # we will check for this on the outer scope
+    if path.is_dir and PATH_TYPE_DIR in ignore:
+        return True
+    if path.absolute in ignore:
+        return True
+    # if path.relative in ignore:
+    #     return True
+    for i in ignore:
+        if path.relative.startswith(i):
+            return True
+    if path.name in ignore:
+        return True
+    if path.ext in ignore:
+        return True
+    
+    if check_parent_dirs:
+        for p in path.parents:
+            if p.is_dir and p.name:
+                if __is_ignored(ignore, p):
+                    return True
+    return False
+
+def __is_included(include, path: PathNode, check_parent_dirs=False):
+    if not path.is_file and not path.is_dir:
+        return False
+    if not path.name:
+        return False
+    
+    if not include or len(include) == 0:
+        return True
+    
+    if path.is_file and PATH_TYPE_FILE in include:
+        return True
+    if path.is_dir and PATH_TYPE_DIR in include:
+        return True
+    if path.absolute in include:
+        return True
+    for i in include:
+        if path.relative.startswith(i):
+            return True
+    if path.name in include:
+        return True
+    if path.ext in include:
+        return True
+    if check_parent_dirs:
+        for p in path.parents:
+            if p.is_dir and p.name:
+                if __is_included(include, p):
+                    return True
+    return False
+
+def __emit_dirs(include, ignore):
+    return (is_null_or_empty(ignore) or PATH_TYPE_DIR not in ignore) and \
+            (is_null_or_empty(include) or PATH_TYPE_DIR in include)
+            
+
+
+
+def path(first_node: PathType, *nodes, root_dir = None) -> PathNode:
+    if first_node is None:
+        return None
+    
+    # paths = map(lambda n: 
+    #         n.path if isinstance(n, PathNode) 
+    #         else (pathlib.Path(n) if isinstance(n, str) 
+    #         else (n if isinstance(n, pathlib.Path) 
+    #         else None)), 
+    #     nodes) if (nodes and len(nodes) > 0) else None
+    
+    if nodes and len(nodes) > 0:
+        paths = []
+        for node in nodes:
+            paths.append(PathNode._get_path(node))
+        
+        first_node = PathNode._get_path(first_node)
+        # first_node = first_node.path if isinstance(first_node, PathNode) else first_node
+
+        if first_node is None:
+            return None
+
+        if len(paths) > 0:
+            return PathNode(os.path.join(first_node, *paths), root_dir=root_dir)
+        else:
+            return PathNode(first_node, root_dir=root_dir)
+
+    else:
+        if isinstance(first_node, PathNode):
+            if root_dir:
+                return PathNode(first_node.path, root_dir=root_dir)
+            else:
+                return first_node
+        else:
+            return PathNode(first_node, root_dir=root_dir)
+        
+
+
+class WalkResult(tuple[PathNode, int]):
+    def __init__(self, path: PathNode, depth: int):
+        super().__init__([path, depth])
+        # self.path = path
+        # self.depth = depth
+        
+class WalkThread(threading.Thread):
+    def __init__(self, path: PathNode, root: PathNode=None, depth = 0, ignore: list[str] = None, include: list[str] = None, check_parent_dirs=False, on_node = None):
+        self.path = path
+        self.root = root
+        self.depth = depth
+        self.ignore = ignore
+        self.include = include
+        self.check_parent_dirs = check_parent_dirs
+        self.on_node = on_node
+        threading.Thread.__init__(self)
+        
+    def run(self):
+        yield from __walk(self.path, self.root, self.depth, self.ignore, self.include, self.check_parent_dirs, self.on_node)
+        
+        
+def __walk(node: PathNode, root: PathNode=None, depth = 0, ignore: list[str] = None, include: list[str] = None, check_parent_dirs=False, on_node = None):
+    # TODO: change all these functions to use PathNode instead of pathlib.Path
+    pnode = None
+    try:
+        for p in os.listdir(node.path):
+            pnode = path(node.path, p, root_dir=root.root_dir)
+
+            if not __is_ignored(ignore, pnode, check_parent_dirs=check_parent_dirs) and __is_included(include, pnode, check_parent_dirs=check_parent_dirs):
+                if pnode.is_file or __emit_dirs(include, ignore):
+                    # don't emit dirs if they are ignored as a type (PATH_TYPE_DIR), 
+                    # but we should still keep walking them unless they are explicitely ignored by another rule
+                    yield (pnode, depth)
+                    if on_node:
+                        on_node(pnode)
+
+            if pnode.is_dir:
+                thread = threading.Thread(target=__walk, args=(pnode, root, depth + 1, ignore, include, check_parent_dirs, on_node))
+                thread.start
+                yield from __walk(pnode, root=root, ignore=ignore, include=include, depth=depth + 1, on_node=on_node)
+    except Exception as ex:
+        print(f"EXCEPTION at node: {pnode.path}")
+        traceback.print_exception(ex)
+
+def walk(root: PathType, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
+    if isinstance(root, PathNode):
+        pnode = root
+    else:
+        pnode = path(root, root_dir=root)
+        
+    if pnode.exists:
+        if __emit_dirs(include, ignore):
+            yield (pnode, 0)
+            if on_node:
+                on_node(pnode)
+
+        if pnode.is_dir:
+            yield from __walk(pnode, 
+                            root=root,
+                            ignore = ignore,
+                            include = include,
+                            check_parent_dirs=check_parent_dirs,
+                            depth=1, 
+                            on_node=on_node)
+    
+
+
+async def __walk_async(node: PathNode, root: PathNode, depth, ignore: list[str], 
+                        include: list[str], check_parent_dirs, on_node: Callable[[PathNode, int], None], 
+                        group: asyncio.TaskGroup, tasks: list[asyncio.Task]):
+    # TODO: change all these functions to use PathNode instead of pathlib.Path
+    def __task_done(task: asyncio.Task):
+        tasks.remove(task)
+        # verbose(f"REMOVED TASK {task}, TASK_COUNT: {len(tasks)}")
+    
+    pnode = None
+    try:
+        for p in os.listdir(node.path):
+            pnode = path(node.path, p, root_dir=root.root_dir)
+
+            if not __is_ignored(ignore, pnode, check_parent_dirs=check_parent_dirs) and __is_included(include, pnode, check_parent_dirs=check_parent_dirs):
+                if pnode.is_file or __emit_dirs(include, ignore):
+                    # don't emit dirs if they are ignored as a type (PATH_TYPE_DIR), 
+                    # but we should still keep walking them unless they are explicitely ignored by another rule
+                    on_node(pnode, depth)
+
+            if pnode.is_dir:
+                if len(tasks) < 30:
+                    coro = __walk_async(pnode, root=root, ignore=ignore, include=include, 
+                                        check_parent_dirs=check_parent_dirs, depth=depth + 1, 
+                                        on_node=on_node, group=group, tasks=tasks)
+                    task = group.create_task(coro)
+                    task.add_done_callback(__task_done)
+                    tasks.append(task)
+                    # verbose(f"coros: {len(tasks)}")
+                else:
+                    await __walk_async(pnode, root=root, ignore=ignore, include=include, 
+                                        check_parent_dirs=check_parent_dirs, depth=depth + 1, 
+                                        on_node=on_node, group=group, tasks=tasks)
+            await asyncio.sleep(0)
+    except Exception as ex:
+        print(f"EXCEPTION at node: {pnode.path}")
+        traceback.print_exception(ex)
+    
+
+async def walk_async(root: PathType, ignore: list[str] = None, include: list[str] = None, 
+                    check_parent_dirs = False, on_node: Callable[[PathNode, int], None] = None):
+    if not on_node:
+        raise Exception("on_node callback is required for async walk")
+    
+    if isinstance(root, PathNode):
+        pnode = root
+    else:
+        pnode = path(root, root_dir=root)
+        
+    if pnode.exists:
+        if __emit_dirs(include, ignore):
+            if on_node:
+                on_node(pnode, 0)
+
+        async with asyncio.TaskGroup() as group:
+            if pnode.is_dir:
+                await __walk_async(pnode, 
+                                root=root,
+                                ignore = ignore,
+                                include = include,
+                                check_parent_dirs=check_parent_dirs,
+                                depth=1, 
+                                on_node=on_node,
+                                group=group,
+                                tasks=[])
+    
+    
+def get_cwd() -> PathNode:
+    os_cwd = pathlib.Path(os.getcwd())
+    return PathNode(os_cwd)
+
+
+        
+def rolling_file(first_node: PathType, *nodes, root_dir = None) -> PathNode:
+    file = path(first_node, *nodes, root_dir=root_dir)
+    if file:
+        file.rolling_file_increment()
+    return file
+        
+
+
+def find_file(file_names: PathType | list[PathType], abs_search_paths: PathType | list[PathType], 
+            find_multi = False, recursive = False) -> PathNode | list[PathNode] | None:
+    files = []
+    
+    if isinstance(file_names, str):
+        file_names = [file_names]
+        
+    if isinstance(abs_search_paths, str):
+        abs_search_paths = [abs_search_paths]
+    
+    for rel_path in abs_search_paths:
+        for file_name in file_names:
+            file = path(rel_path, file_name)
+            if file.exists:
+                if find_multi:
+                    files.append(file)
+                else:
+                    return file
+            if recursive:
+                result = path(rel_path).find_file(file_name, abs_search_paths, find_multi, recursive)
+                
+                if find_multi:
+                    files.extend(result)
+                elif result != None:
+                    return result
+                
+    return files
+
+
+
+DEFAULT_LOG_DIR = get_cwd()[".logs/py"]
+
+
+
+
+if __name__ == "__main__":
+    print(f"CWD: {os.getget_cwd()}")
+    # for n in walk(pathlib.Path(os.getget_cwd()), 0):
+    for n in walk(path(os.getget_cwd(), "t3", "src")):
+        print(f"found node {n.path.absolute}")
+        
