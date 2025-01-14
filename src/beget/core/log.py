@@ -8,6 +8,9 @@ import click
 from typing import Optional, TextIO
 from enum import Enum
 
+
+PRINT_STACK_DEFAULT = True
+
 # https://gist.github.com/fnky/458719343aabd01cfb17a3a4f7296797
 class AnsiColors(Enum):
     RESET = '\033[0m'
@@ -133,7 +136,7 @@ def warn(msg):
     if not silent:
         __print(f"WARN: {msg}", color=AnsiColors.YELLOW)
         
-def __print_exception(ex: Exception, trace=None, print_stack = False, io: TextIO=None):
+def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAULT, io: TextIO=None):
     if trace:
         ex = ex.with_traceback(trace)
     else:
@@ -141,7 +144,7 @@ def __print_exception(ex: Exception, trace=None, print_stack = False, io: TextIO
         
     if isinstance(ex, ExceptionGroup):
         for e in ex.exceptions:
-            __print_exception(e, io=io, trace=trace, print_stack=False)
+            __print_exception(e, io=io, trace=trace, print_stack=PRINT_STACK_DEFAULT)
     else:
         __print(f"ERROR: {str(ex)}", color=AnsiColors.RED, io=io)
         
@@ -158,7 +161,7 @@ def __print_exception(ex: Exception, trace=None, print_stack = False, io: TextIO
                 if subline:
                     __print(subline, AnsiColors.YELLOW, io=io)
         
-def error(msg_or_ex: str | Exception, ex: Exception=None, trace=None, print_stack = True):
+def error(msg_or_ex: str | Exception, ex: Exception=None, trace=None, print_stack = PRINT_STACK_DEFAULT):
     if not isinstance(msg_or_ex, Exception):
         msg = str(msg_or_ex)
         msg_or_ex = Exception(msg_or_ex)
@@ -170,7 +173,7 @@ def error(msg_or_ex: str | Exception, ex: Exception=None, trace=None, print_stac
             
     __print_exception(msg_or_ex, trace=trace, print_stack=print_stack, io=sys.stdout)
 
-def throw(msg_or_ex: str | Exception, trace=None, print_stack = True):
+def throw(msg_or_ex: str | Exception, trace=None, print_stack = PRINT_STACK_DEFAULT):
     error(msg_or_ex, trace=trace, print_stack=print_stack)
 
     if isinstance(msg_or_ex, BaseException):
