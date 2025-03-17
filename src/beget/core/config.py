@@ -5,6 +5,9 @@ from os import path
 import dotenv
 from .fs import *
 from math import nan
+from beget.core.env import EnvConfig, set_env, get_env
+
+
 
 class AppSettings(dict):
     def __init__(self, *arg, **kw):
@@ -23,27 +26,52 @@ class AppSettings(dict):
 
 
 
-class Envars(dotenv.Dotenv):
-    def __init__(self, path=None):
+class Envars(EnvConfig):
+    def __init__(self, path=None, add_to_env=True, allow_empty=False, auto_set_default_env=True):
         if path:
             super().__init__(path)
         else:
             # TODO: try looking in known locations for .env file?
             # super().__init__(f"/.env")
-            raise Exception("No .env file found")
+            if not allow_empty:
+                raise Exception("No .env file found")
         
-        # for key in self:
-        #     if not key in os.environ:
-        #         log("adding venv var: {key}={self[key]} to os.environ")
-        #         os.environ[key] = self[key]
-        #     else:
-        #         log(f".env var {key} already in os.environ")
+        if add_to_env:
+            for key in self:
+                if not key in os.environ:
+                    log("adding venv var: {key}={self[key]} to os.environ")
+                    os.environ[key] = self[key]
+        
+        if auto_set_default_env and get_env() == None:
+            set_env(self)
+            
 
     def has_key(self, key: str):
         return key in self.keys()
     
     def get_str(self, key: str, default: str = None):
         return self.get(key, default)
+    
+    def get_enum(self, key: str, enum_type, default = None):
+        try:
+            info(f"looking for .env key: {key}")
+            enum_name = self.get_str(key)
+            if enum_name:
+                info(f"getting value {enum_name} from enum {enum_type}")
+                attr = enum_type.__getattribute__(enum_type, enum_name)
+                
+                if attr:
+                    info(f"got enum value {enum_type}.{enum_name}={attr}")
+                    return attr
+                else:
+                    # TODO: look through enum to match on value??
+                    return default
+            else:
+                info(f"env config {key} does not exist")
+                return default
+        except Exception as ex:
+            error(f"error getting enum member {key} from {enum_type}", ex)
+            return default
     
     def get_int(self, key: str, default: int = -1):
         try:
@@ -77,3 +105,4 @@ class Envars(dotenv.Dotenv):
             return path(default)
         except Exception:
             return path(default)
+

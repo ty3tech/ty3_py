@@ -7,7 +7,8 @@ from types import FrameType, TracebackType
 import click
 from typing import Optional, TextIO
 from enum import Enum
-
+from beget.core.events import Event
+from beget.core.env import EnvConfig, get_env
 
 PRINT_STACK_DEFAULT = True
 
@@ -27,6 +28,7 @@ class LogSeverities(Enum):
     NONE = 1000
 
 
+on_log_write_event: Event = Event("on_log_write")
 log_threshold: LogSeverities = LogSeverities.INFO
 silent = False
 spacer = "   "
@@ -34,6 +36,7 @@ d = 0
 __depth_section_chars = [("*", "#"), ("+", "-"), (",", ".")]
 
 section_stack = []
+
 
 def __get_terminal_width():
     try:
@@ -44,17 +47,24 @@ def __get_terminal_width():
 def __space(d: int):
     return spacer * d
 
-def __print(msg: str, color: AnsiColors=None, newline: Optional[str]='\n', io: TextIO=None) -> None:
-    if not silent:
-        if color:
+def __print(msg: str, color: AnsiColors=None, newline: Optional[str]='\n', io: TextIO=None, severity=LogSeverities.NONE) -> None:
+    threshold = get_env().get_enum("LOG_THRESHOLD", LogSeverities, log_threshold)
+    if severity.value > threshold.value:
+        return
+    
+    if not silent and not get_env().get_bool("LOG_SILENT", False):
+        plain_msg = msg
+        if color and get_env().get_bool("LOG_COLOR", True):
             msg = f'{__space(d)}%s%s%s' % (color.value, msg, AnsiColors.RESET.value)
         else:
             msg = f'{__space(d)}{msg}'
 
         if click:
-            click.echo(msg, file=io, nl=newline, color=color)
+            click.echo(msg, file=io, nl=newline != None and newline != "", color=color != None)
         else:
             print(msg, end=newline, file=io, flush=True)
+        
+        on_log_write_event.emit(msg=msg, severity=severity)
         
 def __change_color(color: AnsiColors, io: TextIO=None, newline=None) -> None:
     __print("", color=color, io=io, newline=newline)
@@ -126,15 +136,15 @@ def log(msg = "", color: AnsiColors=None, newline: Optional[str]='\n', io: TextI
 
 def verbose(msg):
     if not silent:
-        __print(f"VERBOSE: {msg}")
+        __print(f"VERBOSE: {msg}", severity=LogSeverities.VERBOSE)
 
 def info(msg):
     if not silent:
-        __print(f"INFO: {msg}")
+        __print(f"INFO: {msg}", severity=LogSeverities.INFO)
 
 def warn(msg):
     if not silent:
-        __print(f"WARN: {msg}", color=AnsiColors.YELLOW)
+        __print(f"WARN: {msg}", color=AnsiColors.YELLOW, severity=LogSeverities.WARN)
         
 def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAULT, io: TextIO=None):
     if trace:
@@ -146,7 +156,7 @@ def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAU
         for e in ex.exceptions:
             __print_exception(e, io=io, trace=trace, print_stack=PRINT_STACK_DEFAULT)
     else:
-        __print(f"ERROR: {str(ex)}", color=AnsiColors.RED, io=io)
+        __print(f"ERROR: {str(ex)}", color=AnsiColors.RED, io=io, severity=LogSeverities.ERROR)
         
     # TODO: review this, many ways to do this and not sure which is best
     if trace and not silent:
@@ -159,7 +169,7 @@ def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAU
         for line in lines:
             for subline in line.split("\n"):
                 if subline:
-                    __print(subline, AnsiColors.YELLOW, io=io)
+                    __print(subline, AnsiColors.YELLOW, io=io, severity=LogSeverities.ERROR)
         
 def error(msg_or_ex: str | Exception, ex: Exception=None, trace=None, print_stack = PRINT_STACK_DEFAULT):
     if not isinstance(msg_or_ex, Exception):

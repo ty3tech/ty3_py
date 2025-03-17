@@ -1,6 +1,6 @@
 from enum import Enum
 from typing import Any, Callable, Generic, TypeVar, Optional
-from beget.core.types import InterfaceError
+# from beget.core.types import InterfaceError
 import asyncio as aio
 import types
 
@@ -28,15 +28,15 @@ class EventArgs(dict[str, Any]):
 
 class ITrigger:
     def on(self, callback: EventHandler):
-        raise InterfaceError(self, self.on)
+        raise Exception(self, self.on)
         
     def off(self, callback: Optional[EventHandler] = None):
-        raise InterfaceError(self, self.off)
+        raise Exception(self, self.off)
 
     
 class IEvent(ITrigger):
     def emit(self, **kwargs):
-        raise InterfaceError(self, self.emit)
+        raise Exception(self, self.emit)
 
 class Event(IEvent):
     def __init__(self, event_id = None) -> None:
@@ -152,6 +152,12 @@ class EventHook(IEvent):
     
     def off(self, callback: Optional[EventHandler] = None):
         return self.__ev_mgr.off(self.__event_id, callback)
+    
+    def subscribe(self, subscriber, delegate: Callable):
+        self.__ev_mgr.subscribe(subscriber, self.__event_id, delegate)
+
+    def unsubscribe(self, subscriber, delegate: Callable = None):
+        self.__ev_mgr.unsubscribe(subscriber, self.__event_id, delegate)
     
     def emit(self, **kwargs):
         return self.__ev_mgr.emit(self.__event_id, **kwargs)

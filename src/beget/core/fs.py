@@ -151,7 +151,7 @@ class PathNode:
     @property 
     def relative(self) -> str:
         try:
-            rel = pathlib.Path.relative_to(self.path, self.root_dir.path, walk_up=True)
+            rel = pathlib.Path.relative_to(self.path, self.root_dir.path)
             if rel is not None:
                 return str(rel)
         except Exception as ex:
