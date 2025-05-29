@@ -1,6 +1,6 @@
 from enum import Enum
 from typing import Any, Callable, Generic, TypeVar, Optional
-# from beget.core.types import InterfaceError
+# from ty3.types import InterfaceError
 import asyncio as aio
 import types
 

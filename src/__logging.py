@@ -1,5 +1,5 @@
 import json
-from beget.core.types import AutoEnum, InterfaceError, print_ex
+from ty3.types import AutoEnum, InterfaceError, print_ex
 
 
 class INotificationService:

@@ -1,8 +1,9 @@
 import enum
 import threading
 import asyncio
-from .__init__ import is_null_or_empty
-from .log import *
+from ty3.__init__ import is_null_or_empty
+from ty3.log import *
+from ty3.linq import *
 from io import TextIOWrapper
 from genericpath import exists
 import os
@@ -30,7 +31,77 @@ class PathNode:
 PathType = Union[str, PathNode, pathlib.Path]
 
 
+class PathStatType(enum.Enum):
+    ATIME = "st_atime"
+    ATIME_NS = "st_atime_ns"
+    BLKSIZE = "st_blksize"
+    BLOCKS = "st_blocks"
+    CTIME = "st_ctime"
+    CTIME_NS = "st_ctime_ns"
+    DEV = "st_dev"
+    GID = "st_gid"
+    INO = "st_ino"
+    MODE = "st_mode"
+    MTIME = "st_mtime"
+    MTIME_NS = "st_mtime_ns"
+    NLINK = "st_nlink"
+    RDEV = "st_rdev"
+    SIZE = "st_size"
+    UID = "st_uid"
 
+
+class PathStats:
+    MTIME = "st_mtime"
+    
+    def __init__(self, path: pathlib.Path):
+        if path is not None and path.exists():
+            if getattr(path, "stat"):
+                self.__stats = path.stat()
+            elif getattr(path, "stats"):
+                self.__stats = path.stats()
+            else:
+                self.__stats = {}
+        else:
+            self.__stats = {}
+        
+        # TODO: add sequence fields and all other stat types
+        # TODO: cross-platform support (only tested on Linux)
+    
+    @property
+    def atime(self) -> float:
+        return self.get_float(PathStatType.ATIME, -1.0)
+    
+    @property
+    def ctime(self) -> float:
+        return self.get_float(PathStatType.CTIME, -1.0)
+        
+    @property
+    def mtime(self) -> float:
+        return self.get_float(PathStatType.MTIME, -1.0)
+
+    @property
+    def size(self) -> int:
+        return self.get_int(PathStatType.SIZE, -1)
+    
+    @property
+    def blksize(self) -> int:
+        return self.get_int(PathStatType.BLKSIZE, -1)
+    
+    @property
+    def blocks(self) -> int:
+        return self.get_int(PathStatType.BLOCKS, -1)
+            
+    def get_int(self, name: str | PathStatType, default = -1) -> int:
+        if isinstance(name, PathStatType):
+            name = name.value
+        
+        return int(getattr(self.__stats, name, default))
+    
+    def get_float(self, name: str | PathStatType, default = -1.0) -> float:
+        if isinstance(name, PathStatType):
+            name = name.value
+            
+        return float(getattr(self.__stats, name, default))
 
 
 class PathNode:
@@ -79,16 +150,18 @@ class PathNode:
         self.__parents = None
         self.__children = None
         
-        if self.exists:
-            if getattr(path, "stat"):
-                self.stats = path.stat()
-            elif getattr(path, "stats"):
-                self.stats = path.stats()
+        self.__stats = PathStats(self.path)
+        
+        # if self.exists:
+        #     if getattr(path, "stat"):
+        #         self.stats = path.stat()
+        #     elif getattr(path, "stats"):
+        #         self.stats = path.stats()
     
-            self.size: int = self.stats.st_size
-        else:
-            self.stats = {}
-            self.size = 0
+        #     self.size: int = self.stats.st_size
+        # else:
+        #     self.stats = {}
+        #     self.size = 0
             
         parts = self.name.split(".")
         if len(parts) > 1:
@@ -163,6 +236,10 @@ class PathNode:
         return self.__path
     
     @property
+    def stats(self) -> PathStats:
+        return self.__stats
+    
+    @property
     def parent(self) -> "PathNode":
         if not self.__parent:
             self.__parent = PathNode(self.path.parent, True, root_dir=self.__root_dir)
@@ -184,6 +261,10 @@ class PathNode:
         return self.__parents
     
     @property
+    def subdirs(self) -> list["PathNode"]:
+        return where(self.children, lambda c: c.is_dir)
+    
+    @property
     def dir(self) -> "PathNode":
         if self.is_dir:
             return self
@@ -191,6 +272,11 @@ class PathNode:
             if not self.__parent:
                 self.__parent = PathNode(self.path.parent, root_dir=self.__root_dir)
             return self.__parent
+        
+    def with_suffix(self, suffix: str, auto_ext_for_files = True) -> PathNode:
+        if self.is_file and not suffix.startswith(".") and auto_ext_for_files:
+            suffix = f".{suffix}"
+        return path(self.absolute + suffix, root_dir=self.root_dir)
     
     def relative_to(self, other: PathType) -> str:
         return str(self.path.relative_to(PathNode._get_path(other)))
@@ -233,31 +319,38 @@ class PathNode:
         
         # return f"{self.absolute if path_rel == PathRel.ABSOLUTE else self.name}\t{self.size if verbose else ''}"
 
-    def find_file(self, file_names: PathType | list[PathType], rel_search_paths: PathType | list[PathType], 
-                find_multi = False, recursive = False) -> PathNode | list[PathNode] | None:
+    def find_file(self, file_names: PathType | list[PathType], rel_search_paths: PathType | list[PathType] = None, 
+                find_multi = False, recursive = True, max_recursion=-1) -> PathNode | list[PathNode] | None:
         files = []
         
         if isinstance(file_names, str):
             file_names = [file_names]
             
-        if isinstance(rel_search_paths, str):
+        if rel_search_paths is None:
+            rel_search_paths = ["."]
+        elif isinstance(rel_search_paths, str):
             rel_search_paths = [rel_search_paths]
-        
+            
         for rel_path in rel_search_paths:
             for file_name in file_names:
-                file = self[path(rel_path, file_name)]
+                rel_dir = self[rel_path]
+                file = rel_dir[file_name]
+                
                 if file.exists:
                     if find_multi:
                         files.append(file)
                     else:
                         return file
-                if recursive:
-                    result = path(rel_path).find_file(file_name, rel_search_paths, find_multi, recursive)
+                        
+            if recursive and (max_recursion < 0 or max_recursion > 0):
+                for subdir in rel_dir.subdirs:
+                    result = subdir.find_file(file_name, find_multi=find_multi, recursive=recursive, max_recursion=max_recursion - 1)
                     
-                    if find_multi:
-                        files.extend(result)
-                    elif result != None:
-                        return result
+                    if result != None:
+                        if find_multi:
+                            files.extend(result)
+                        else:
+                            return result
                 
         return files
 
@@ -820,8 +913,16 @@ DEFAULT_LOG_DIR = get_cwd()[".logs/py"]
 
 
 if __name__ == "__main__":
-    print(f"CWD: {os.getget_cwd()}")
-    # for n in walk(pathlib.Path(os.getget_cwd()), 0):
-    for n in walk(path(os.getget_cwd(), "t3", "src")):
-        print(f"found node {n.path.absolute}")
+    print(f"CWD: {get_cwd()}")
+    
+    results = get_cwd().find_file("t3_config.h", find_multi=True, recursive=True, max_recursion=3)
+    
+    if results is not None and len(results) > 0:
+        for result in results:
+            print(f"found file: {result.absolute}")
+    else:
+        print("no files found")
+    
+    # for n in walk(path(get_cwd(), "t3", "src")):
+    #     print(f"found node {n.path.absolute}")
         

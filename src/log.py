@@ -7,8 +7,8 @@ from types import FrameType, TracebackType
 import click
 from typing import Optional, TextIO
 from enum import Enum
-from beget.core.events import Event
-from beget.core.env import EnvConfig, get_env
+from ty3.events import Event
+from ty3.env import Envars, env_get
 
 PRINT_STACK_DEFAULT = True
 
@@ -48,13 +48,13 @@ def __space(d: int):
     return spacer * d
 
 def __print(msg: str, color: AnsiColors=None, newline: Optional[str]='\n', io: TextIO=None, severity=LogSeverities.NONE) -> None:
-    threshold = get_env().get_enum("LOG_THRESHOLD", LogSeverities, log_threshold)
+    threshold = env_get().get_enum("LOG_THRESHOLD", LogSeverities, log_threshold)
     if severity.value > threshold.value:
         return
     
-    if not silent and not get_env().get_bool("LOG_SILENT", False):
+    if not silent and not env_get().get_bool("LOG_SILENT", False):
         plain_msg = msg
-        if color and get_env().get_bool("LOG_COLOR", True):
+        if color and env_get().get_bool("LOG_COLOR", True):
             msg = f'{__space(d)}%s%s%s' % (color.value, msg, AnsiColors.RESET.value)
         else:
             msg = f'{__space(d)}{msg}'
@@ -197,3 +197,78 @@ def set_log_level(threshold: LogSeverities):
     
     log_threshold = threshold
     silent = threshold == LogSeverities.NONE
+
+
+
+
+# TODO: leftover from original beget code, should be removed or refactored into the above code
+# class INotificationService:
+#     def notify(self, payload: dict):
+#         raise NotImplementedError()
+    
+    
+# class LogSeverities(AutoEnum):
+#     DEBUG = ()
+#     INFO = ()
+#     NOTICE = ()
+#     WARN = ()
+#     ERROR = ()
+#     CRITICAL = ()
+
+    
+# class ILogWriter(INotificationService):
+#     def __init__(self, source = None, min_sev: LogSeverities = LogSeverities.INFO):
+#         self.source: object = source or self
+#         self.min_sev: LogSeverities = min_sev
+        
+#     def debug(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
+#         self.write(LogSeverities.DEBUG, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
+    
+#     def info(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
+#         self.write(LogSeverities.INFO, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
+        
+#     def notice(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
+#         self.write(LogSeverities.NOTICE, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
+        
+#     def warn(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
+#         self.write(LogSeverities.WARN, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
+        
+#     def error(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
+#         self.write(LogSeverities.ERROR, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
+        
+#     def critical(self, msg_or_ex, ex: Exception = None, source: object = None, *args, **kwargs):
+#         self.write(LogSeverities.CRITICAL, msg_or_ex, ex = ex, source = source or self.source or self, *args, **kwargs)
+        
+#     def notify(self, payload: dict):
+#         self.write(LogSeverities.DEBUG, json.dumps(payload))
+        
+#     def write(self, sev: LogSeverities, msg_or_ex: object, ex: Exception = None, source: object = None, *args, **kwargs):
+#         try:
+#             if self.min_sev.value is None or sev.value >= self.min_sev.value:
+#                 if not isinstance(source, str):
+#                     source = (source or self.source or self).__class__
+                    
+#                 if isinstance(msg_or_ex, str):
+#                     self._write(source, sev, msg_or_ex, ex, *args, **kwargs)
+#                 elif isinstance(msg_or_ex, Exception):
+#                     self._write(source, sev, msg_or_ex.message, ex or msg_or_ex, *args, **kwargs)
+#                 elif isinstance(ex, Exception):
+#                     self._write(source, sev, ex.message, ex, *args, **kwargs)
+#                 else:
+#                     raise ValueError(f'Must provide a message string or exception')
+#         except BaseException as logEx:
+#             print(f'An unhanled exception occured while calling {self.__class__}.write:: {logEx}')
+        
+#     def _write(self, source: str, sev: LogSeverities, msg: str, ex: Exception = None, *args, **kwargs):
+#         raise InterfaceError()
+    
+    
+# class ConsoleLogWriter(ILogWriter):
+#     def __init__(self, source = None, min_sev: LogSeverities = LogSeverities.INFO, print_inner_ex: bool = True):
+#         super().__init__(source, min_sev)
+#         self.print_inner_ex = print_inner_ex
+
+#     def _write(self, source: str, sev: LogSeverities, msg: str, ex: Exception = None, *args, **kwargs):
+#       print(f'[{source}]->{sev}:: {msg}') 
+      
+#       print_ex(ex, self.print_inner_ex)

@@ -2,10 +2,10 @@ import os
 import sys
 import json
 from os import path
-import dotenv
 from .fs import *
 from math import nan
-from beget.core.env import EnvConfig, set_env, get_env
+from pathlib import Path
+from ty3.env import Envars, env_set, env_get
 
 
 
@@ -26,7 +26,7 @@ class AppSettings(dict):
 
 
 
-class Envars(EnvConfig):
+class EnvConfig(Envars):
     def __init__(self, path=None, add_to_env=True, allow_empty=False, auto_set_default_env=True):
         if path:
             super().__init__(path)
@@ -42,8 +42,8 @@ class Envars(EnvConfig):
                     log("adding venv var: {key}={self[key]} to os.environ")
                     os.environ[key] = self[key]
         
-        if auto_set_default_env and get_env() == None:
-            set_env(self)
+        if auto_set_default_env and env_get() == None:
+            env_set(self)
             
 
     def has_key(self, key: str):
@@ -97,7 +97,7 @@ class Envars(EnvConfig):
         except Exception:
             return default
         
-    def get_file(self, key: str, default: PathType = None):
+    def get_file(self, key: str, default: str | Path = None):
         try:
             val = self.get(key)
             if val:

@@ -1,7 +1,7 @@
 import sys
 from os import path
-from beget.core.config import AppSettings
-from beget.core.logging import ConsoleLogWriter, ILogWriter
+from ty3.config import AppSettings
+from ty3.logging import ConsoleLogWriter, ILogWriter
 
 class Application:
     current = None
