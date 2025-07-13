@@ -1,7 +1,7 @@
 import traceback
-from ty3.apps import app
-from ty3.core import AutoEnum, InterfaceError, print_ex
-from ty3.logging import INotificationService
+from ty3.core.apps import app
+from ty3.core.types import AutoEnum, InterfaceError, print_ex
+from ty3.core.__logging import INotificationService
 # from etext import send_sms_via_email
 # from etext.providers import PROVIDERS
 # import pywhatkit

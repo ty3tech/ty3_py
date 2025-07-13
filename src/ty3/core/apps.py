@@ -1,7 +1,7 @@
 import sys
 from os import path
-from ty3.config import AppSettings
-from ty3.logging import ConsoleLogWriter, ILogWriter
+from ty3.core.config import AppSettings
+from ty3.core.__logging import ConsoleLogWriter, ILogWriter
 
 class Application:
     current = None

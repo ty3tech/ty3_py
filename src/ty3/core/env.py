@@ -1,7 +1,7 @@
 
 
 import os
-from ty3.__init__ import *
+from ty3.core.__init__ import *
 from math import nan
 import dotenv
 import json
@@ -37,12 +37,11 @@ class Envars(dict[str, str]):
             self.__path = Path(path) if isinstance(path, str) else path
             
             if self.__path.exists():
-                config = dotenv.dotenv_values(".env")
+                config = dotenv.dotenv_values(self.__path.absolute())
                 super().__init__(config)
             else:
                 # TODO: try looking in known locations for .env file?
-                # super().__init__(f"/.env")
-                raise Exception("No .env file found")
+                raise Exception("No .env file found at path: " + str(self.__path))
             
             if add_to_os_env:
                 for key in self:

@@ -5,7 +5,7 @@ from os import path
 from .fs import *
 from math import nan
 from pathlib import Path
-from ty3.env import Envars, env_set, env_get
+from .env import Envars, env_set, env_get
 
 
 

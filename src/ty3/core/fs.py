@@ -2,9 +2,9 @@ import datetime
 import enum
 import threading
 import asyncio
-from ty3.__init__ import is_null_or_empty
-from ty3.log import *
-from ty3.linq import *
+from .__init__ import is_null_or_empty
+from .log import *
+from .linq import *
 from io import TextIOWrapper
 from genericpath import exists
 import os
