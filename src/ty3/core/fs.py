@@ -1,9 +1,10 @@
+import datetime
 import enum
 import threading
 import asyncio
-from ty3.__init__ import is_null_or_empty
-from ty3.log import *
-from ty3.linq import *
+from .__init__ import is_null_or_empty
+from .log import *
+from .linq import *
 from io import TextIOWrapper
 from genericpath import exists
 import os
@@ -16,6 +17,10 @@ from typing import Callable, Dict, Union, Set
 PATH_TYPE_FILE = "$PATH_TYPE_FILE$"
 PATH_TYPE_DIR = "$PATH_TYPE_DIR$"
 
+class RollingFileConvention(enum.Enum):
+    DATE = 0
+    INCREMENT = 1
+    
 
 class PathRel(enum.Enum):
     ABSOLUTE = 0
@@ -198,7 +203,7 @@ class PathNode:
     @property 
     def name_without_ext(self) -> str:
         if self.is_file:
-            return self.name.replace(f".{self.ext}", "")
+            return self.name.replace(f"{self.ext}", "")
         else:
             return self.name
     
@@ -272,6 +277,17 @@ class PathNode:
             if not self.__parent:
                 self.__parent = PathNode(self.path.parent, root_dir=self.__root_dir)
             return self.__parent
+    
+    def ensure_exists(self) -> bool:
+        if not self.exists:
+            if self.is_dir:
+                return self.mkdir()
+            elif self.is_file:
+                return self.create_file(self.name)
+            else:
+                error(f"cannot ensure exists for path {self.absolute}, not a file or dir")
+                return False
+        return True
         
     def with_suffix(self, suffix: str, auto_ext_for_files = True) -> PathNode:
         if self.is_file and not suffix.startswith(".") and auto_ext_for_files:
@@ -291,13 +307,33 @@ class PathNode:
     async def walk_async(self, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
         await walk_async(self, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)
     
-    
-    def rolling_file_increment(self):
-        i = 0
-        self.__path = pathlib.Path(os.path.join(self.parent.absolute, f"{self.name_without_ext}_{i}.{self.ext}"))
-        while self.exists:
-            i += 1
-            self.__path = pathlib.Path(os.path.join(self.parent.absolute, f"{self.name_without_ext}_{i}.{self.ext}"))
+    def rolling_file_increment(self, naming_convention: RollingFileConvention = RollingFileConvention.DATE) -> "PathNode | None":
+        file: PathNode = self
+        
+        if naming_convention == RollingFileConvention.DATE:
+            today = datetime.date.today()
+            current_file_name = self.name_without_ext + f"{today.year:02d}-{today.month:02d}-{today.day:02d}"
+            file = path(self.parent, current_file_name + self.ext, root_dir=self.root_dir)
+            if file.ensure_exists():
+                return file
+            else:
+                error(f"failed to create rolling file with date: {current_file_name + self.ext}")
+                return None
+        elif naming_convention == RollingFileConvention.INCREMENT:
+            i = 1
+            file = path(self.parent, f"{self.name_without_ext}-{i}.{self.ext}", root_dir=self.root_dir)
+            while file.exists:
+                file = path(self.parent, f"{self.name_without_ext}-{i}.{self.ext}", root_dir=self.root_dir)
+                i += 1
+            if file.ensure_exists():
+                return file
+            else:
+                error(f"failed to create rolling file with increment: {file.name}")
+                return None
+        else:
+            error(f"invalid naming convention: {naming_convention}")
+            return None
+        
             
     def rename(self, new_name: str) -> bool:
         new_path = pathlib.Path(self.path.parent, new_name)
@@ -354,7 +390,7 @@ class PathNode:
                 
         return files
 
-    def mkdir(self, mode = 511):
+    def mkdir(self, mode = 511, exist_ok = True):
         if not self.exists:
             dirs = [self] if self.is_dir else []
             next = self.parent
@@ -365,7 +401,7 @@ class PathNode:
             for dir in dirs:
                 os.mkdir(dir.path, mode)
             return True
-        return False
+        return exist_ok
 
     def open(self, mode = "r"):
         if (self.__file_op()):
@@ -552,12 +588,11 @@ class PathNode:
         
     
     # TODO: implement more options, ignore list, etc.
-    def move_to(self, dest_dir: PathType, overwrite: bool = False, recursive: bool = False) -> "PathNode":
-        if not dest_dir.is_dir:
-            error(f"destination path {dest_dir.absolute} is not a directory")
-            return None
-        
-        return self.save_as(path(dest_dir, self.name), overwrite=overwrite, keep_original=False, recursive=recursive)
+    def move_to(self, dest_path: PathType, overwrite: bool = False, recursive: bool = False) -> "PathNode":
+        if dest_path.is_dir:
+            return self.save_as(path(dest_path, self.name), overwrite=overwrite, keep_original=False, recursive=recursive)
+        else:
+            return self.save_as(path(dest_path), overwrite=overwrite, keep_original=False, recursive=recursive)
     
     def rm(self, recursive: bool = False) -> bool:
         if self.exists:
@@ -573,6 +608,9 @@ class PathNode:
                 self.__children = None
                 return True
         return False
+    
+    def delete(self, recursive: bool = False) -> bool:
+        return self.rm(recursive=recursive)
 
     def __invalidate(self):
         # invalidate any cached properties when anything changes
@@ -869,12 +907,24 @@ def get_cwd() -> PathNode:
 
 
         
-def rolling_file(first_node: PathType, *nodes, root_dir = None) -> PathNode:
+def rolling_file(first_node: PathType, *nodes, naming_convention: RollingFileConvention = RollingFileConvention.DATE, root_dir = None) -> PathNode:        
     file = path(first_node, *nodes, root_dir=root_dir)
-    if file:
-        file.rolling_file_increment()
-    return file
-        
+    
+    if naming_convention == RollingFileConvention.DATE:
+        today = datetime.date.today()
+        current_file_name = file.name_without_ext + f"-{today.year:02d}-{today.month:02d}-{today.day:02d}"
+        file = path(file.parent, current_file_name + file.ext, root_dir=file.root_dir)
+        if file.ensure_exists():
+            return file
+    elif naming_convention == RollingFileConvention.INCREMENT:
+        current_file_name = file.name_without_ext + f"-1"
+        if file:
+            file.rolling_file_increment()
+            
+        return file
+    else:
+        error(f"invalid naming convention: {naming_convention}")
+        return None
 
 
 def find_file(file_names: PathType | list[PathType], abs_search_paths: PathType | list[PathType], 
