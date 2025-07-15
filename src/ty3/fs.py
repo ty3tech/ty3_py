@@ -11,7 +11,7 @@ import os
 import pathlib
 import traceback
 import shutil
-from typing import Callable, Dict, Union, Set
+from typing import Callable, Dict, Union, Set, TypeAlias
 
 
 PATH_TYPE_FILE = "$PATH_TYPE_FILE$"
@@ -33,7 +33,7 @@ spacer = "    "
 class PathNode:
     pass
 
-PathType = Union[str, PathNode, pathlib.Path]
+PathType: TypeAlias = Union[str, PathNode, pathlib.Path]
 
 
 class PathStatType(enum.Enum):

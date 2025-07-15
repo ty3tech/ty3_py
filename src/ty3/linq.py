@@ -48,3 +48,13 @@ def flatten(enumerable) -> list:
         else:
             r.append(i)
     return r
+
+def foreach(enumerable, action):
+    if not hasattr(enumerable, '__iter__'):
+        raise TypeError("The provided enumerable is not iterable")
+    if hasattr(enumerable, 'items'):
+        for key, value in enumerable.items():
+            action(key, value)
+    else:
+        for item in enumerable:
+            action(item)
