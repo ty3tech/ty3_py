@@ -9,6 +9,8 @@ from typing import Optional, TextIO
 from enum import Enum
 from ty3.core.events import Event
 from ty3.core.env import Envars, env_get
+import logging
+from systemd import journal
 
 PRINT_STACK_DEFAULT = True
 
@@ -24,8 +26,119 @@ class LogSeverities(Enum):
     WARN = 1
     INFO = 2
     VERBOSE = 3
-    DEBUG = 4
+    DEBUG = 4 # TODO: rename/remove since we can't have a log function named for this
     NONE = 1000
+    
+    
+class LogMessage:
+    def __init__(self, severity: LogSeverities, msg, ex: Exception = None, source: object = None):
+        self.ex = ex
+        self.severity: LogSeverities = severity
+        self.source: object = source
+        
+        if isinstance(msg, Exception):
+            if self.ex is None:
+                self.ex = msg
+            msg = str(msg)
+        elif isinstance(msg, str):
+            self.msg = msg.strip()
+            
+            if self.ex is None:
+                self.ex = Exception(msg)
+        else:
+            self.msg = str(msg)
+        
+    def __str__(self):
+        return f"{self.severity.name}: {self.msg} (source: {self.source})"
+    
+    def __repr__(self):
+        return f"LogMessage({self.msg!r}, {self.severity!r}, {self.source!r})"
+    
+    
+class LogWriter:
+    def __init__(self, source=None, name:str=None, min_sev: LogSeverities = LogSeverities.INFO, 
+                 write_to_journal=True, write_to_stdout=True, print_inner_ex: bool = True, print_stack = True,
+                 silent=False):
+        self.source: object = source
+        self.name: str = name or (self.source.__class__.__name__ if hasattr(self.source, '__class__') else str(self.source))
+        self.min_sev: LogSeverities = min_sev
+        self.write_to_journal = write_to_journal
+        self.write_to_stdout = write_to_stdout
+        self.print_inner_ex = print_inner_ex
+        self.print_stack = print_stack
+        self.silent = silent
+        
+    def write_msg(self, msg: LogMessage):
+        self.write(msg.severity, msg.msg, ex=msg.ex, source=msg.source)
+            
+    def write(self, severity: LogSeverities, msg, ex: Exception = None, source: object = None):
+        if not self.silent and (self.min_sev is None or severity.value <= self.min_sev.value):
+            if isinstance(msg, LogMessage):
+                warn(f"LogWriter.write called with LogMessage, ignoring LogMessage properties: {msg}")
+                msg = msg.msg
+            
+            source = source if source else self.source
+            if source is not None and not isinstance(source, str):
+                source = str(source)
+                
+            if isinstance(msg, Exception):
+                if ex is None:
+                    ex = msg
+                msg = str(msg)
+            elif isinstance(msg, str):
+                msg = msg.strip()
+
+                if ex is None:
+                    ex = Exception(msg)
+            else:
+                msg = str(msg).strip()
+            
+            if source is not None:
+                msg = f"{source}:: {msg}"
+            
+            if self.write_to_stdout:
+                if severity == LogSeverities.ERROR:
+                    error(msg, ex=ex, trace=sys.exc_info()[2], print_stack=self.print_stack)
+                elif severity == LogSeverities.WARN:
+                    warn(msg)
+                elif severity == LogSeverities.INFO:
+                    info(msg)
+                elif severity == LogSeverities.VERBOSE:
+                    verbose(msg)
+                elif severity == LogSeverities.DEBUG:
+                    log(msg, color=AnsiColors.YELLOW)
+                else:
+                    log(msg, color=AnsiColors.DEFAULT)
+                
+            if self.write_to_journal:
+                if source is None and self.name is None:
+                    error("LogWriter.write called without source or name, cannot write to systemd journal without identifier")
+                else:
+                    try:
+                        id = self.name if self.name else source
+                        if not isinstance(id, str):
+                            id = str(id)
+
+                        result = journal.send(f"{id}: {msg}", SYSLOG_IDENTIFIER=id, PRIORITY=severity.value)
+                        if result is not None:
+                            verbose(f"Systemd journal write result: {result}")
+                    except Exception as ex:
+                        error(f"Failed to write to systemd journal: {ex}", ex)
+    
+    def verbose(self, msg):
+        self.write(LogSeverities.VERBOSE, msg)
+
+    def info(self, msg):
+        self.write(LogSeverities.INFO, msg)
+
+    def warn(self, msg):
+        self.write(LogSeverities.WARN, msg)
+
+    def error(self, msg_or_ex: str | Exception, ex: Exception=None, trace=None, print_stack = PRINT_STACK_DEFAULT):
+        self.write(LogSeverities.ERROR, msg_or_ex, ex=ex)
+        
+    def set_log_level(self, threshold: LogSeverities):
+        self.min_sev = threshold
 
 
 on_log_write_event: Event = Event("on_log_write")
@@ -36,6 +149,8 @@ d = 0
 __depth_section_chars = [("*", "#"), ("+", "-"), (",", ".")]
 
 section_stack = []
+
+logging.getLogger("")
 
 
 def __get_terminal_width():

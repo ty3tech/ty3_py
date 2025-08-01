@@ -1,9 +1,18 @@
 
 
+from .log import error
+
+
 def first(enumerable, predicate = None):
-    for i in enumerable:
-        if not predicate or predicate(i):
-            return i
+    if enumerable is None:
+        error("Enumerable cannot be None")
+    elif not hasattr(enumerable, '__iter__'):
+        error("The provided enumerable is not iterable")
+    else:
+        for i in enumerable:
+            if not predicate or predicate(i):
+                return i
+    
     return None
 
 def last(enumerable, predicate = None):
