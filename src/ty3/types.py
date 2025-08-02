@@ -4,7 +4,7 @@ except ImportError:
     pass
 
 import traceback
-from ty3.core.log import *
+from .log import *
 import asyncio as aio
 from asyncio.futures import Future
 

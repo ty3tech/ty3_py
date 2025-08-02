@@ -1,7 +1,7 @@
 
 
 import os
-from ty3.core.__init__ import *
+from .__init__ import *
 from math import nan
 import dotenv
 import json

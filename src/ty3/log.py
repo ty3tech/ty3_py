@@ -7,8 +7,8 @@ from types import FrameType, TracebackType
 import click
 from typing import Optional, TextIO
 from enum import Enum
-from ty3.core.events import Event
-from ty3.core.env import Envars, env_get
+from .events import Event
+from .env import Envars, env_get
 import logging
 from systemd import journal
 

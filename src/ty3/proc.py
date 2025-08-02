@@ -5,8 +5,8 @@ import re
 import subprocess
 from types import FunctionType
 from typing import Any, List, TextIO
-from ty3.core.log import *
-from ty3.core.fs import *
+from .log import *
+from .fs import *
 
 
 
