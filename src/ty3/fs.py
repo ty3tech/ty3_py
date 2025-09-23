@@ -579,10 +579,12 @@ class PathNode:
         
         
     # TODO: implement more options, ignore list, etc.
-    def copy_to(self, dest: PathType, overwrite: bool = False, recursive: bool = False) -> "PathNode":
+    def copy_to(self, dest: PathType, overwrite: bool = False, recursive: bool = False, keep_root_dir: bool = True) -> "PathNode":
         dest = path(dest)
         if dest.is_dir:
-            return self.save_as(path(dest, self.name), overwrite=overwrite, keep_original=True, recursive=recursive)
+            if keep_root_dir:
+                dest = path(dest, self.name)
+            return self.save_as(dest, overwrite=overwrite, keep_original=True, recursive=recursive)
         else:
             return self.save_as(dest, overwrite=overwrite, keep_original=True, recursive=recursive)
         
@@ -638,7 +640,7 @@ class PathNode:
         # TODO: allow deleting files/subdirs through this interface?
         pass
 
-    def __getitem__(self, key):
+    def __getitem__(self, key) -> PathNode | None:
         if self.is_dir:
             if isinstance(key, str) or isinstance(key, pathlib.Path) or isinstance(key, PathNode):
                 return path(self, key, root_dir=self)
@@ -656,6 +658,9 @@ class PathNode:
         return self.__PathNodeIterator(self)
 
     def __str__(self) -> str:
+        return self.print(path_rel=PathRel.RELATIVE)
+    
+    def __repr__(self) -> str:
         return self.print(path_rel=PathRel.RELATIVE)
     
 
@@ -773,7 +778,16 @@ class WalkResult(tuple[PathNode, int]):
         super().__init__([path, depth])
         # self.path = path
         # self.depth = depth
-        
+
+    @property
+    def path(self) -> PathNode:
+        return self[0]
+
+    @property
+    def depth(self) -> int:
+        return self[1]
+
+
 class WalkThread(threading.Thread):
     def __init__(self, path: PathNode, root: PathNode=None, depth = 0, ignore: list[str] = None, include: list[str] = None, check_parent_dirs=False, on_node = None):
         self.path = path
