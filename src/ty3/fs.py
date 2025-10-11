@@ -1,3 +1,4 @@
+from ast import arg
 import datetime
 import enum
 import threading
@@ -9,9 +10,10 @@ from io import TextIOWrapper
 from genericpath import exists
 import os
 import pathlib
+import pathvalidate
 import traceback
 import shutil
-from typing import Callable, Dict, Union, Set, TypeAlias
+from typing import Any, Callable, Dict, Union, Set, TypeAlias
 
 
 PATH_TYPE_FILE = "$PATH_TYPE_FILE$"
@@ -35,6 +37,11 @@ class PathNode:
 
 PathType: TypeAlias = Union[str, PathNode, pathlib.Path]
 
+
+class DataFileType(Enum):
+    YAML = "yaml"
+    JSON = "json"
+    UNKNOWN = "unknown"
 
 class PathStatType(enum.Enum):
     ATIME = "st_atime"
@@ -123,6 +130,14 @@ class PathNode:
         else:
             error(f"invalid path node type: {node}")
             return None
+        
+    @staticmethod
+    def is_valid_path_str(path: str) -> bool:
+        try:
+            pathvalidate.validate_filepath(path, platform="auto")
+            return True
+        except pathvalidate.ValidationError as ex:
+            return False
 
     class __PathNodeIterator:
         def __init__(self, node):
@@ -141,8 +156,14 @@ class PathNode:
     def __init__(self, path: PathType, is_parent_dir = False, root_dir: PathNode | None = None):
         path = PathNode._get_path(path)
             
+        itilde = str(path).find("~")
+        if itilde >= 0:
+            if itilde == 0 and root_dir is None:
+                root_dir = PathNode(path.home())
+            path = pathlib.Path.expanduser(path)
+
         self.__root_dir = root_dir
-            
+
         if not os.path.isabs(path):
             path = pathlib.Path(self.root_dir.path, path)
             
@@ -277,6 +298,43 @@ class PathNode:
             if not self.__parent:
                 self.__parent = PathNode(self.path.parent, root_dir=self.__root_dir)
             return self.__parent
+        
+    @property
+    def is_data_doc(self) -> bool:
+        # TODO: define all data file types
+        return self.is_file and self.ext in (".json", ".jsonc", ".yaml", ".yml", ".xml", ".ini", ".toml")
+    
+    def load_data_doc(self) -> tuple[dict | list | Any | None, DataFileType] | None:
+        if not self.is_data_doc:
+            error(f"cannot load data doc from non-data file: {self.absolute}")
+            return None
+        
+        if not self.exists:
+            error(f"cannot load data doc from non-existent file: {self.absolute}")
+            return None
+        
+        if self.ext in (".yaml", ".yml"):
+            import yaml
+            try:
+                with open(self.path, "r") as f:
+                    return (yaml.safe_load(f), DataFileType.YAML)
+            except Exception as ex:
+                error(f"failed to load yaml file {self.absolute}: {ex}")
+                return None
+        elif self.ext in (".json", ".jsonc"):
+            import json
+            try:
+                with open(self.path, "r") as f:
+                    content = f.read()
+                    # remove comments for jsonc
+                    content = "\n".join([line for line in content.splitlines() if not line.strip().startswith("//")])
+                    return (json.loads(content), DataFileType.JSON)
+            except Exception as ex:
+                error(f"failed to load json file {self.absolute}: {ex}")
+                return None
+        else:
+            error(f"unsupported data doc file type: {self.ext}")
+            return (None, DataFileType.UNKNOWN)
     
     def ensure_exists(self) -> bool:
         if not self.exists:
@@ -658,11 +716,52 @@ class PathNode:
         return self.__PathNodeIterator(self)
 
     def __str__(self) -> str:
-        return self.print(path_rel=PathRel.RELATIVE)
+        return self.print(path_rel=PathRel.ABSOLUTE)
     
     def __repr__(self) -> str:
-        return self.print(path_rel=PathRel.RELATIVE)
+        return self.print(path_rel=PathRel.ABSOLUTE)
     
+
+
+def is_yaml_file(file: PathType) -> bool:
+    if not file:
+        return False
+    
+    file = path(file)
+    
+    if not file.exists():
+        return False
+
+    return file.ext in ('.yaml', '.yml')
+
+def is_json_file(file: PathType) -> bool:
+    if not file:
+        return False
+    
+    file = path(file)
+    
+    if not file.exists():
+        return False
+
+    return file.ext in ('.json', '.jsonc')
+
+def detect_data_file_type(file: PathType) -> DataFileType:
+    if not file:
+        return DataFileType.UNKNOWN
+    
+    file = path(file)
+    
+    if not file.exists():
+        return DataFileType.UNKNOWN
+
+    if is_yaml_file(file):
+        return DataFileType.YAML
+    elif is_json_file(file):
+        return DataFileType.JSON
+    else:
+        return DataFileType.UNKNOWN
+
+
 
 def __is_ignored(ignore, path: PathNode, check_parent_dirs=False):
     if not path.is_file and not path.is_dir:
@@ -771,6 +870,9 @@ def path(first_node: PathType, *nodes, root_dir = None) -> PathNode:
         else:
             return PathNode(first_node, root_dir=root_dir)
         
+
+def is_valid_path_str(path_str: str) -> bool:
+    return PathNode.is_valid_path_str(path_str)
 
 
 class WalkResult(tuple[PathNode, int]):
@@ -974,6 +1076,87 @@ def find_file(file_names: PathType | list[PathType], abs_search_paths: PathType 
 DEFAULT_LOG_DIR = get_cwd()[".logs/py"]
 
 
+class PathError(Exception):
+    def __init__(self, *args, message: str = None, error_path: PathType = None, inner: Exception = None):
+        path_node = path(error_path) if error_path is not None else None
+        
+        if args is not None and len(args) > 0:
+            for arg in args:
+                if isinstance(arg, Exception):
+                    if inner is None:
+                        inner = arg
+                elif isinstance(arg, str):
+                    if is_valid_path_str(arg) and (path_node is None):
+                        path_node = path(arg)
+                    elif is_null_or_empty(message):
+                        message = arg
+                elif isinstance(arg, PathType):
+                    if path_node is None:
+                        path_node = path(arg)
+
+        base_args = []
+        if not is_null_or_empty(message):
+            base_args.append(message)
+        if path_node:
+            base_args.append(f"Path: {path_node}")
+        if inner:
+            base_args.append(f"Inner: {inner}")
+        if args and len(args) > 0:
+            base_args.extend(args)
+
+        super().__init__(*base_args)
+        
+        self.__message = message
+        self.__path = path_node
+        self.__inner = inner
+        
+        if is_null_or_empty(self.__message):
+            if path_node is not None:
+                if not path_node.exists:
+                    self.__message = f"Path does not exist: {path_node.absolute}"
+                elif path_node.is_file:
+                    self.__message = f"Path is a file, not a directory: {path_node.absolute}"
+                elif path_node.is_dir:
+                    self.__message = f"Path is a directory, not a file: {path_node.absolute}"
+                else:
+                    self.__message = f"Path is not valid: {path_node.absolute}"
+            elif inner is not None:
+                self.__message = f"Inner exception: {inner}"
+            else:
+                self.__message = "Unknown PathError occurred"
+        
+    @property
+    def message(self) -> str:
+        return self.__message if not is_null_or_empty(self.__message) else str(self)
+    
+    @property
+    def path(self) -> PathNode | None:
+        return self.__path
+    
+    @property
+    def inner(self) -> Exception | None:
+        return self.__inner
+
+
+def validate_path(path_str: PathType, must_exist: bool = False, must_be_file: bool = False, must_be_dir: bool = False, raise_ex: bool = True) -> PathError | None:
+    ex: PathError = None
+    
+    if is_null_or_empty(path_str):
+        ex = PathError(message="path is null or empty", error_path=path_str)
+    elif isinstance(path_str, str) and not is_valid_path_str(path_str):
+        ex = PathError(message=f"invalid path string: {path_str}", error_path=path_str)
+    else:
+        pnode = path(path_str)
+        if must_exist and not pnode.exists:
+            ex = PathError(message=f"path does not exist: {path_str}", error_path=pnode)
+        elif must_be_file and not pnode.is_file:
+            ex = PathError(message=f"path is not a file: {path_str}", error_path=pnode)
+        elif must_be_dir and not pnode.is_dir:
+            ex = PathError(message=f"path is not a directory: {path_str}", error_path=pnode)
+
+    if ex is not None and raise_ex:
+        raise ex
+    return ex
 
 
 if __name__ == "__main__":

@@ -1,14 +1,10 @@
-from calendar import c
-from operator import ne
 import traceback
 import sys
 import os
-from types import FrameType, TracebackType
 import click
 from typing import Optional, TextIO
 from enum import Enum
 from .events import Event
-from .env import Envars, env_get
 import logging
 from systemd import journal
 
@@ -57,8 +53,8 @@ class LogMessage:
     
 class LogWriter:
     def __init__(self, source=None, name:str=None, min_sev: LogSeverities = LogSeverities.INFO, 
-                 write_to_journal=True, write_to_stdout=True, print_inner_ex: bool = True, print_stack = True,
-                 silent=False):
+                write_to_journal=True, write_to_stdout=True, print_inner_ex: bool = True, print_stack = True,
+                silent=False):
         self.source: object = source
         self.name: str = name or (self.source.__class__.__name__ if hasattr(self.source, '__class__') else str(self.source))
         self.min_sev: LogSeverities = min_sev
@@ -152,6 +148,10 @@ section_stack = []
 
 logging.getLogger("")
 
+LOG_THRESHOLD: LogSeverities = LogSeverities.INFO
+LOG_SILENT: bool = False
+LOG_COLOR: bool = True
+
 
 def __get_terminal_width():
     try:
@@ -163,13 +163,15 @@ def __space(d: int):
     return spacer * d
 
 def __print(msg: str, color: AnsiColors=None, newline: Optional[str]='\n', io: TextIO=None, severity=LogSeverities.NONE) -> None:
-    threshold = env_get().get_enum("LOG_THRESHOLD", LogSeverities, log_threshold)
+    # threshold = env_get().get_enum("LOG_THRESHOLD", LogSeverities, log_threshold)
+    threshold = LOG_THRESHOLD
     if severity.value > threshold.value:
         return
     
-    if not silent and not env_get().get_bool("LOG_SILENT", False):
+    # if not silent and not env_get().get_bool("LOG_SILENT", False):
+    if not silent and not LOG_SILENT:
         plain_msg = msg
-        if color and env_get().get_bool("LOG_COLOR", True):
+        if color and LOG_COLOR:
             msg = f'{__space(d)}%s%s%s' % (color.value, msg, AnsiColors.RESET.value)
         else:
             msg = f'{__space(d)}{msg}'
@@ -226,7 +228,7 @@ def end_section(title=None, ignore_depth=False):
     prev_title = section_stack.pop()
     
     if title and title != prev_title:
-        throw(f"end_section: title mismatch: {title} != {prev_title}")
+        error(str(f"end_section: title mismatch: {title} != {prev_title}"))
         
     _, depth_char = __depth_section_chars[0] if ignore_depth else \
                     __depth_section_chars[d] if d < len(__depth_section_chars) else \
@@ -280,11 +282,12 @@ def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAU
         __change_color(AnsiColors.RESET)
     elif print_stack and not silent:
         exc_type, exc_value, exc_traceback = sys.exc_info()
-        lines = traceback.format_exception(exc_type, exc_value, exc_traceback, limit=8)
-        for line in lines:
-            for subline in line.split("\n"):
-                if subline:
-                    __print(subline, AnsiColors.YELLOW, io=io, severity=LogSeverities.ERROR)
+        if exc_type is not None or exc_value is not None or exc_traceback is not None:
+            lines = traceback.format_exception(exc_type, exc_value, exc_traceback, limit=8)
+            for line in lines:
+                for subline in line.split("\n"):
+                    if subline:
+                        __print(subline, AnsiColors.YELLOW, io=io, severity=LogSeverities.ERROR)
         
 def error(msg_or_ex: str | Exception, ex: Exception=None, trace=None, print_stack = PRINT_STACK_DEFAULT):
     if not isinstance(msg_or_ex, Exception):

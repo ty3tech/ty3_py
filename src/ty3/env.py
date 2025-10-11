@@ -2,6 +2,7 @@
 
 import os
 from .__init__ import *
+from .fs import PathType, PathNode, path
 from math import nan
 import dotenv
 import json
@@ -26,18 +27,18 @@ class AppSettings(dict):
 
 
 class Envars(dict[str, str]):
-    def __init__(self, path: str | Path=None, add_to_os_env=True, overwrite_os_env=True, allow_empty=False, auto_set_default_env=False):
-        if is_null_or_empty(path):
+    def __init__(self, env_path: PathType=None, add_to_os_env=True, overwrite_os_env=True, allow_empty=False, auto_set_default_env=False):
+        if is_null_or_empty(env_path):
             if allow_empty:
                 self.__path = None
             else:
-                path = ".env"
-        
-        if path:
-            self.__path = Path(path) if isinstance(path, str) else path
+                env_path = ".env"
+
+        if env_path:
+            self.__path = path(env_path)
             
-            if self.__path.exists():
-                config = dotenv.dotenv_values(self.__path.absolute())
+            if self.__path.exists:
+                config = dotenv.dotenv_values(self.__path.absolute)
                 super().__init__(config)
             else:
                 # TODO: try looking in known locations for .env file?

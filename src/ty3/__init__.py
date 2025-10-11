@@ -1,4 +1,22 @@
-def is_null_or_empty(value: str | list):
-    return value is None or len(value) < 1
+def is_null_or_empty(value):
+    if value is None:
+        return True
+    elif isinstance(value, str):
+        return len(value) < 1
+    elif isinstance(value, list):
+        return len(value) < 1
+    elif isinstance(value, dict):
+        return len(value) < 1
+    elif isinstance(value, set):
+        return len(value) < 1
+    elif isinstance(value, tuple):
+        return len(value) < 1
+    else:
+        return False
 
 
+def is_lower(value: str):
+    return value.islower()
+
+def is_upper(value: str):
+    return value.isupper()

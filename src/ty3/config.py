@@ -27,7 +27,7 @@ class AppSettings(dict):
 
 
 class EnvConfig(Envars):
-    def __init__(self, path=None, add_to_env=True, allow_empty=False, auto_set_default_env=True):
+    def __init__(self, path: PathType=None, add_to_env=True, allow_empty=False, auto_set_default_env=True):
         if path:
             super().__init__(path)
         else:

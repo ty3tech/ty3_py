@@ -1,13 +1,15 @@
 
 
-from .log import error
+
+class LinqError(Exception):
+    pass
 
 
 def first(enumerable, predicate = None):
     if enumerable is None:
-        error("Enumerable cannot be None")
+        raise LinqError("Enumerable cannot be None")
     elif not hasattr(enumerable, '__iter__'):
-        error("The provided enumerable is not iterable")
+        raise LinqError("The provided enumerable is not iterable")
     else:
         for i in enumerable:
             if not predicate or predicate(i):
