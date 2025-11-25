@@ -448,8 +448,12 @@ class PathNode:
                 
         return files
 
-    def mkdir(self, mode = 511, exist_ok = True):
+    def mkdir(self, mode = 511, parents=True, exist_ok = True):
         if not self.exists:
+            if not parents and not self.parent.exists:
+                error(f"parent dir does not exist for mkdir: {self.parent.absolute}")
+                return False
+            
             dirs = [self] if self.is_dir else []
             next = self.parent
             while not next.exists:
