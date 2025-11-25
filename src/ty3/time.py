@@ -1,4 +1,4 @@
-import time
+from .__init__ import *
 from .events import Event
 from .log import warn
 
@@ -18,6 +18,7 @@ def micro(us:float) -> float:
 
 def milli(ms:float) -> float:
     return ms / 1000
+
 
 
 

@@ -4,6 +4,7 @@ import os
 import click
 from typing import Optional, TextIO
 from enum import Enum
+from .__init__ import *
 from .events import Event
 import logging
 from systemd import journal
@@ -26,12 +27,17 @@ class LogSeverities(Enum):
     NONE = 1000
     
     
-class LogMessage:
-    def __init__(self, severity: LogSeverities, msg, ex: Exception = None, source: object = None):
+class LogEntry:
+    def __init__(self, msg, severity: LogSeverities=LogSeverities.NONE, ex: Exception = None, source: object = None, 
+                 color: AnsiColors=None, newline: Optional[str]='\n', **kwargs):
         self.ex = ex
         self.severity: LogSeverities = severity
         self.source: object = source
-        
+        self.color: AnsiColors = color
+        self.newline: Optional[str] = newline
+        self.__timestamp = now()
+        self.kwargs = kwargs
+
         if isinstance(msg, Exception):
             if self.ex is None:
                 self.ex = msg
@@ -43,12 +49,16 @@ class LogMessage:
                 self.ex = Exception(msg)
         else:
             self.msg = str(msg)
-        
+    
+    @property
+    def timestamp(self):
+        return self.__timestamp
+
     def __str__(self):
         return f"{self.severity.name}: {self.msg} (source: {self.source})"
     
     def __repr__(self):
-        return f"LogMessage({self.msg!r}, {self.severity!r}, {self.source!r})"
+        return f"LogEntry({self.msg!r}, {self.severity!r}, {self.source!r})"
     
     
 class LogWriter:
@@ -64,13 +74,13 @@ class LogWriter:
         self.print_stack = print_stack
         self.silent = silent
         
-    def write_msg(self, msg: LogMessage):
+    def write_msg(self, msg: LogEntry):
         self.write(msg.severity, msg.msg, ex=msg.ex, source=msg.source)
             
     def write(self, severity: LogSeverities, msg, ex: Exception = None, source: object = None):
         if not self.silent and (self.min_sev is None or severity.value <= self.min_sev.value):
-            if isinstance(msg, LogMessage):
-                warn(f"LogWriter.write called with LogMessage, ignoring LogMessage properties: {msg}")
+            if isinstance(msg, LogEntry):
+                warn(f"LogWriter.write called with LogEntry, ignoring additional LogEntry properties: {msg}")
                 msg = msg.msg
             
             source = source if source else self.source
@@ -162,8 +172,13 @@ def __get_terminal_width():
 def __space(d: int):
     return spacer * d
 
-def __print(msg: str, color: AnsiColors=None, newline: Optional[str]='\n', io: TextIO=None, severity=LogSeverities.NONE) -> None:
+def __print(entry: LogEntry, io: TextIO=None) -> None:
     # threshold = env_get().get_enum("LOG_THRESHOLD", LogSeverities, log_threshold)
+    msg: str = entry.msg
+    color: AnsiColors = entry.color
+    newline: Optional[str] = entry.newline
+    severity: LogSeverities = entry.severity
+
     threshold = LOG_THRESHOLD
     if severity.value > threshold.value:
         return
@@ -181,10 +196,11 @@ def __print(msg: str, color: AnsiColors=None, newline: Optional[str]='\n', io: T
         else:
             print(msg, end=newline, file=io, flush=True)
         
-        on_log_write_event.emit(msg=msg, severity=severity)
+        if on_log_write_event.has_subscribers:
+            on_log_write_event.emit(entry)
         
 def __change_color(color: AnsiColors, io: TextIO=None, newline=None) -> None:
-    __print("", color=color, io=io, newline=newline)
+    __print(LogEntry("", color=color, io=io, newline=newline))
 
 def indent(amt):
     global d
@@ -242,27 +258,27 @@ def end_section(title=None, ignore_depth=False):
     
 def log_newline(newline: Optional[str]='\n', io: TextIO=None):
     if not silent:
-        __print("", newline=newline, io=io)
+        __print(LogEntry("", newline=newline), io=io)
 
 def log(msg = "", color: AnsiColors=None, newline: Optional[str]='\n', io: TextIO=None):
     if not silent:
         if msg != None and len(msg) > 0:
-            __print(f"{__space(d)}{msg}", color=color, newline=newline, io=io)
+            __print(LogEntry(f"{__space(d)}{msg}", color=color, newline=newline), io=io)
         else:
-            __print("(empty)", color=color, newline=newline, io=io)
+            __print(LogEntry("(empty)", color=color, newline=newline), io=io)
 
 def verbose(msg):
     if not silent:
-        __print(f"VERBOSE: {msg}", severity=LogSeverities.VERBOSE)
+        __print(LogEntry(f"VERBOSE: {msg}", severity=LogSeverities.VERBOSE))
 
 def info(msg):
     if not silent:
-        __print(f"INFO: {msg}", severity=LogSeverities.INFO)
+        __print(LogEntry(f"INFO: {msg}", severity=LogSeverities.INFO))
 
 def warn(msg):
     if not silent:
-        __print(f"WARN: {msg}", color=AnsiColors.YELLOW, severity=LogSeverities.WARN)
-        
+        __print(LogEntry(f"WARN: {msg}", color=AnsiColors.YELLOW, severity=LogSeverities.WARN))
+
 def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAULT, io: TextIO=None):
     if trace:
         ex = ex.with_traceback(trace)
@@ -273,7 +289,7 @@ def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAU
         for e in ex.exceptions:
             __print_exception(e, io=io, trace=trace, print_stack=PRINT_STACK_DEFAULT)
     else:
-        __print(f"ERROR: {str(ex)}", color=AnsiColors.RED, io=io, severity=LogSeverities.ERROR)
+        __print(LogEntry(f"ERROR: {str(ex)}", color=AnsiColors.RED, severity=LogSeverities.ERROR), io=io)
         
     # TODO: review this, many ways to do this and not sure which is best
     if trace and not silent:
@@ -287,7 +303,7 @@ def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAU
             for line in lines:
                 for subline in line.split("\n"):
                     if subline:
-                        __print(subline, AnsiColors.YELLOW, io=io, severity=LogSeverities.ERROR)
+                        __print(LogEntry(subline, color=AnsiColors.YELLOW, severity=LogSeverities.ERROR), io=io)
         
 def error(msg_or_ex: str | Exception, ex: Exception=None, trace=None, print_stack = PRINT_STACK_DEFAULT):
     if not isinstance(msg_or_ex, Exception):

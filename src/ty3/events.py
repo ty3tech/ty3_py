@@ -1,3 +1,4 @@
+from .__init__ import *
 from enum import Enum
 from typing import Any, Callable, Generic, TypeVar, Optional
 # from .types import InterfaceError
@@ -18,13 +19,78 @@ class EventEnum(Enum):
         return obj
 
 
-class EventArgs(dict[str, Any]):
-    def __init__(self, **kwargs):
-        self.kwargs: dict[str, Any] = kwargs
-        
+class EventArgs:
+    @staticmethod
+    def empty(event_id):
+        return EventArgs(event_id)
+    
+    def __init__(self, event_id, *args, source=None, **kwargs):
+        self.__event_id = event_id
+        self.__source = source
+        self.__args = args
+        self.__kwargs: dict[str, Any] = kwargs
+        self.__timestamp = now()
+
         if kwargs is not None:
             for key in kwargs:
                 self.__setattr__(key, kwargs[key])
+                
+    @property
+    def event_id(self):
+        return self.__event_id
+    
+    @property
+    def source(self):
+        return self.__source
+
+    @property
+    def args(self):
+        return self.__args
+
+    @property
+    def kwargs(self):
+        return self.__kwargs
+    
+    @property
+    def timestamp(self):
+        return self.__timestamp
+    
+    def get(self, key: str | int, default=None):
+        """Get a value from the event arguments."""
+        if isinstance(key, int):
+            if key >= 0 and key < len(self.args):
+                return self.args[key]
+            else:
+                return default
+        elif isinstance(key, str):
+            if self.has(key):
+                return getattr(self, key)
+            else:
+                return default
+        else:
+            return default
+    
+    def get_or_fail(self, key: str | int):
+        """Get a value from the event arguments or raise an error if it does not exist."""
+        result = self.get(key)
+        if result is None:
+            raise KeyError(f"Key '{key}' not found in event arguments.")
+        return result
+
+    def has(self, key: str | int) -> bool:
+        """Check if the event arguments contain a specific key."""
+        if isinstance(key, int):
+            return key >= 0 and key < len(self.args)
+        elif isinstance(key, str):
+            return hasattr(self, key)
+
+    def __str__(self):
+        return f"EventArgs(event_id={self.event_id}, timestamp={self.timestamp}, source={self.source}, args={self.args}, kwargs={self.kwargs})"
+    
+    def __repr__(self):
+        return self.__str__()
+        
+
 
 class ITrigger:
     def on(self, callback: EventHandler):
@@ -35,8 +101,9 @@ class ITrigger:
 
     
 class IEvent(ITrigger):
-    def emit(self, **kwargs):
+    def emit(self, eargs: EventArgs):
         raise Exception(self, self.emit)
+
 
 class Event(IEvent):
     def __init__(self, event_id = None) -> None:
@@ -46,6 +113,10 @@ class Event(IEvent):
     @property
     def length(self):
         return len(self.subscribers)
+    
+    @property
+    def has_subscribers(self) -> bool:
+        return self.length > 0
     
     def subscribe(self, subscriber, delegate: Callable):
         if subscriber not in self.subscribers:
@@ -69,15 +140,19 @@ class Event(IEvent):
     def off(self, callback = None):
         self.unsubscribe(ANONYMOUS_SUBSCRIBER, callback)
 
-    def emit(self, **kwargs):
+    def emit(self, *args, source=None, **kwargs):
+        return self.emit_args(EventArgs(self.id, *args, source=source, **kwargs))
+
+    def emit_args(self, eargs: EventArgs=None):
         for subscriber in self.subscribers:
             for delegate in self.subscribers[subscriber]:
-                delegate(**kwargs)
+                delegate(eargs if eargs else EventArgs.empty(self.id))
 
 
 
 class AsyncEvent:
-    def __init__(self, ) -> None:
+    def __init__(self, event_id) -> None:
+        self.__event_id = event_id
         self.__callbacks: list[AsyncEventHandler] = []
         
     def on(self, callback: AsyncEventHandler):
@@ -89,8 +164,11 @@ class AsyncEvent:
         else:
             self.__callbacks.clear()
         
-    async def emit(self, *args):
-        await aio.gather(*map(lambda c: c(*args), self.__callbacks))
+    async def emit(self, *args, source=None, **kwargs):
+        await self.emit_args(EventArgs(self.__event_id, *args, source=source, **kwargs))
+
+    async def emit_args(self, eargs: EventArgs=None):
+        await aio.gather(*map(lambda c: c(eargs if eargs else EventArgs.empty(self.__event_id)), self.__callbacks))
 
 
 class EventManager:
@@ -99,6 +177,15 @@ class EventManager:
         self.empty = Event()
         self.__events: dict[str,Event] = {}
     
+    @property
+    def has_subscribers(self) -> bool:
+        if len(self.__events) < 1:
+            return False
+        for event in self.__events.values():
+            if event.has_subscribers:
+                return True
+        return False
+
     def hook(self, event: str) -> IEvent:
         return EventHook(self, event)
     
@@ -128,11 +215,17 @@ class EventManager:
     def publish_event(self, publisher, event_id, eargs: EventArgs):
         event = self._add_event(event_id)
         event.emit(publisher, eargs)
+
+    def emit(self, event_id, *args, source=None, **kwargs):
+        return self.emit_args(EventArgs(event_id, *args, source=source, **kwargs))
+
+    def emit_args(self, eargs: EventArgs):
+        if eargs is None:
+            return
         
-    def emit(self, event_id, **kwargs):
-        if event_id in self.__events:
-            self.__events[event_id].emit(**kwargs)
-    
+        if eargs.event_id in self.__events:
+            self.__events[eargs.event_id].emit_args(eargs)
+
     def _add_event(self, event_id) -> Event:
         if not event_id in self.__events:
             event = Event(event_id)
@@ -158,9 +251,12 @@ class EventHook(IEvent):
 
     def unsubscribe(self, subscriber, delegate: Callable = None):
         self.__ev_mgr.unsubscribe(subscriber, self.__event_id, delegate)
-    
-    def emit(self, **kwargs):
-        return self.__ev_mgr.emit(self.__event_id, **kwargs)
+
+    def emit(self, *args, source=None, **kwargs):
+        return self.__ev_mgr.emit(self.__event_id, *args, source=source, **kwargs)
+
+    def emit_args(self, eargs: EventArgs=None):
+        return self.__ev_mgr.emit_args(eargs)
 
 
 class EventPublisher:

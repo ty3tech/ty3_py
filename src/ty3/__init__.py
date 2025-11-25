@@ -1,3 +1,6 @@
+import time
+
+
 def is_null_or_empty(value):
     if value is None:
         return True
@@ -20,3 +23,8 @@ def is_lower(value: str):
 
 def is_upper(value: str):
     return value.isupper()
+
+
+def now() -> float:
+    """Get the current time in seconds using a monotonic clock."""
+    return time.time()
