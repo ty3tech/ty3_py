@@ -1,6 +1,7 @@
 from .__init__ import *
 from .events import Event
 from .log import warn
+from concurrent.futures import Executor
 
 
 def nano(ns:float) -> float:
@@ -28,11 +29,13 @@ class TimedAction:
     REPEAT_ONCE = 1
     __NEXT_ID = 0
     
-    def __init__(self, action: callable, interval: float, repeat=0, run_immediately=False, name=None, *args, **kwargs):
+    def __init__(self, action: callable, interval: float, repeat=0, run_immediately=False, name=None, 
+                 executor: Executor=None, *args, **kwargs):
         self.__id = TimedAction.__NEXT_ID
         TimedAction.__NEXT_ID += 1
         self.__name = name if name else f"TimedAction{self.__id}"
         self.__action = action
+        self.__executor = executor
         self.__interval = interval
         self.__repeat = repeat
         self.__run_count = 0
@@ -77,7 +80,10 @@ class TimedAction:
 
     def run_action(self, *args, **kwargs):
         """force the action to run immediately. will update the last run time."""
-        self.__action(*(args if args else self.__args), **(kwargs if kwargs else self.__kwargs))
+        if self.__executor is not None:
+            self.__executor.submit(self.__action, *(args if args else self.__args), **(kwargs if kwargs else self.__kwargs))
+        else:
+            self.__action(*(args if args else self.__args), **(kwargs if kwargs else self.__kwargs))
         self.__stamp_last_run()
         self.__run_count += 1
         

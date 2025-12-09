@@ -1,22 +1,12 @@
 from .__init__ import *
 from enum import Enum
-from typing import Any, Callable, Generic, TypeVar, Optional
-# from .types import InterfaceError
+from typing import Any, Callable, Generic, TypeVar, Optional, Protocol
+from .types import InterfaceError
 import asyncio as aio
 import types
 
 ANONYMOUS_SUBSCRIBER = object()
 
-
-EventHandler = type(Callable[(...), Optional[object]])
-AsyncEventHandler = type(Callable[(...), types.CoroutineType])
-
-class EventEnum(Enum):
-    def __new__(cls, *args):      # this is the only change from above
-        value = len(cls.__members__) + 1
-        obj = object.__new__(cls)
-        obj._value_ = value
-        return obj
 
 
 class EventArgs:
@@ -90,25 +80,60 @@ class EventArgs:
     def __repr__(self):
         return self.__str__()
         
+        
+class EventHandler(Protocol):
+    def __call__(self, eargs: EventArgs) -> Optional[object]: ...
+    
+    
+class AsyncEventHandler(Protocol):
+    def __call__(self, eargs: EventArgs) -> types.CoroutineType: ...
+
+
+
+class EventEnum(Enum):
+    def __new__(cls, *args):      # this is the only change from above
+        value = len(cls.__members__) + 1
+        obj = object.__new__(cls)
+        obj._value_ = value
+        return obj
+
+
 
 
 class ITrigger:
     def on(self, callback: EventHandler):
-        raise Exception(self, self.on)
+        raise InterfaceError(self, self.on)      
         
     def off(self, callback: Optional[EventHandler] = None):
-        raise Exception(self, self.off)
+        raise InterfaceError(self, self.off)
 
     
 class IEvent(ITrigger):
-    def emit(self, eargs: EventArgs):
-        raise Exception(self, self.emit)
+    @property
+    def event_id(self):
+        raise InterfaceError(self, self.event_id)
+        
+    def emit(self, *args, source=None, **kwargs):
+        raise InterfaceError(self, self.emit)
+
+    def emit_args(self, eargs: EventArgs=None):
+        raise InterfaceError(self, self.emit_args)
+    
+    def subscribe(self, subscriber, delegate: Callable):
+        raise InterfaceError(self, self.subscribe)
+
+    def unsubscribe(self, subscriber, delegate: Callable = None):
+        raise InterfaceError(self, self.unsubscribe)
 
 
 class Event(IEvent):
     def __init__(self, event_id = None) -> None:
-        self.id = event_id
+        self.__event_id = event_id
         self.subscribers: dict[object, list[EventHandler]] = {}
+
+    @property
+    def event_id(self):
+        return self.__event_id
 
     @property
     def length(self):
@@ -141,12 +166,12 @@ class Event(IEvent):
         self.unsubscribe(ANONYMOUS_SUBSCRIBER, callback)
 
     def emit(self, *args, source=None, **kwargs):
-        return self.emit_args(EventArgs(self.id, *args, source=source, **kwargs))
+        return self.emit_args(EventArgs(self.event_id, *args, source=source, **kwargs))
 
     def emit_args(self, eargs: EventArgs=None):
         for subscriber in self.subscribers:
             for delegate in self.subscribers[subscriber]:
-                delegate(eargs if eargs else EventArgs.empty(self.id))
+                delegate(eargs if eargs else EventArgs.empty(self.event_id))
 
 
 
@@ -239,6 +264,10 @@ class EventHook(IEvent):
     def __init__(self, ev_mgr: EventManager, event_id) -> None:
         self.__ev_mgr = ev_mgr
         self.__event_id = event_id
+        
+    @property
+    def event_id(self):
+        return self.__event_id
         
     def on(self, callback: EventHandler):
         self.__ev_mgr.on(self.__event_id, callback)

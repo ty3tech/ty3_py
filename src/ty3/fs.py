@@ -702,15 +702,15 @@ class PathNode:
         # TODO: allow deleting files/subdirs through this interface?
         pass
 
-    def __getitem__(self, key) -> PathNode | None:
+    def __getitem__(self, key) -> PathNode:
         if self.is_dir:
             if isinstance(key, str) or isinstance(key, pathlib.Path) or isinstance(key, PathNode):
                 return path(self, key, root_dir=self)
             elif isinstance(key, int):
                 if key < len(self.children):
                     return self.children[key]
-            
-        return None
+        
+        raise IndexError(f"invalid key for PathNode __getitem__: {key}")
 
     def __setitem__(self, key, value):
         # TODO: allow writing to files/subdirs through this interface?
