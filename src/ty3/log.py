@@ -64,7 +64,7 @@ class LogEntry:
 class LogWriter:
     def __init__(self, source=None, name:str=None, min_sev: LogSeverities = LogSeverities.INFO, 
                 write_to_journal=True, write_to_stdout=True, print_inner_ex: bool = True, print_stack = True,
-                silent=False):
+                print_name=True, print_source=False, silent=False):
         self.source: object = source
         self.name: str = name or (self.source.__class__.__name__ if hasattr(self.source, '__class__') else str(self.source))
         self.min_sev: LogSeverities = min_sev
@@ -72,6 +72,8 @@ class LogWriter:
         self.write_to_stdout = write_to_stdout
         self.print_inner_ex = print_inner_ex
         self.print_stack = print_stack
+        self.print_name = print_name
+        self.print_source = print_source
         self.silent = silent
         
     def write_msg(self, msg: LogEntry):
@@ -83,10 +85,6 @@ class LogWriter:
                 warn(f"LogWriter.write called with LogEntry, ignoring additional LogEntry properties: {msg}")
                 msg = msg.msg
             
-            source = source if source else self.source
-            if source is not None and not isinstance(source, str):
-                source = str(source)
-                
             if isinstance(msg, Exception):
                 if ex is None:
                     ex = msg
@@ -99,8 +97,16 @@ class LogWriter:
             else:
                 msg = str(msg).strip()
             
-            if source is not None:
-                msg = f"{source}:: {msg}"
+            if self.print_source:
+                source = source if source else self.source
+                if source is not None and not isinstance(source, str):
+                    source = str(source)
+                    
+                if source is not None:
+                    msg = f"{source}:: {msg}"
+                    
+            if self.print_name and self.name is not None:
+                msg = f"{self.name}:: {msg}"
             
             if self.write_to_stdout:
                 if severity == LogSeverities.ERROR:
@@ -121,7 +127,7 @@ class LogWriter:
                     error("LogWriter.write called without source or name, cannot write to systemd journal without identifier")
                 else:
                     try:
-                        id = self.name if self.name else source
+                        id = self.name if self.name else source if source else self.source if self.source else "LogWriter"
                         if not isinstance(id, str):
                             id = str(id)
 
