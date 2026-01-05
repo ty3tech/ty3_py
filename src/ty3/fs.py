@@ -464,6 +464,15 @@ class PathNode:
                 os.mkdir(dir.path, mode)
             return True
         return exist_ok
+    
+    def touch(self):
+        if not self.exists:
+            if not self.parent.exists:
+                self.parent.mkdir()
+            with open(self.path, "a"):
+                pass
+            return self.exists
+        return False
 
     def open(self, mode = "r"):
         if (self.__file_op()):
@@ -499,6 +508,9 @@ class PathNode:
             else:
                 return open(path(self, file_name).absolute, mode)
             
+    def read_text(self) -> str:
+        return self.read_all()
+
     def read_all(self) -> str:
         if not self.__file_op():
             return False
@@ -524,6 +536,9 @@ class PathNode:
         with open(self.path, "w") as file:
             file.writelines(lines)
         return True
+    
+    def write_text(self, content: str) -> int:
+        return self.write(content)
         
     # overwrite file with content, cre
     def write(self, content: str) -> int:
@@ -888,6 +903,10 @@ class WalkResult(tuple[PathNode, int]):
     @property
     def path(self) -> PathNode:
         return self[0]
+    
+    @property
+    def node(self) -> PathNode:
+        return self.path
 
     @property
     def depth(self) -> int:
@@ -920,7 +939,7 @@ def __walk(node: PathNode, root: PathNode=None, depth = 0, ignore: list[str] = N
                 if pnode.is_file or __emit_dirs(include, ignore):
                     # don't emit dirs if they are ignored as a type (PATH_TYPE_DIR), 
                     # but we should still keep walking them unless they are explicitely ignored by another rule
-                    yield (pnode, depth)
+                    yield WalkResult(pnode, depth)
                     if on_node:
                         on_node(pnode)
 
@@ -940,7 +959,7 @@ def walk(root: PathType, ignore: list[str] = None, include: list[str] = None, ch
         
     if pnode.exists:
         if __emit_dirs(include, ignore):
-            yield (pnode, 0)
+            yield WalkResult(pnode, 0)
             if on_node:
                 on_node(pnode)
 
