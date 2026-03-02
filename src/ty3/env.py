@@ -62,11 +62,28 @@ class Envars(dict[str, str]):
     def get_str(self, key: str, default: str = None):
         return self.get(key, default)
     
-    def get_int(self, key: str, default: int = -1):
-        try:
-            return int(self.get_str(key, str(default)))
-        except Exception:
+    def get_int(self, key: str, default: int = -1, base: int = None):
+        int_str = self.get_str(key)
+        
+        if int_str is None:
             return default
+        
+        try:
+            return int(int_str, base if base is not None else 0) # use base 0 to auto-detect base from string prefix (e.g. "0x" for hex)
+        except:
+            if base is None:
+                # if no base is provided, try common bases (2, 8, 16) in case the number is represented as a string with a prefix (e.g. "0x" for hex)
+                # skip base 10 since that is the default for int() and would have already been tried in the first attempt
+                bases = [2, 8, 10, 16]
+                
+                for b in bases:
+                    try:
+                        return int(int_str, b)
+                    except:
+                        continue
+                    
+        # if all attempts fail, return the default value
+        return default
         
     def get_enum(self, key: str, enum_type, default = None):
         try:

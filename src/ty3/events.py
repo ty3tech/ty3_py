@@ -98,6 +98,40 @@ class EventEnum(Enum):
         return obj
 
 
+class EventSubscription:
+    def __init__(self, event: IEvent, subscriber, handler: EventHandler):
+        self.__event = event
+        self.__subscriber = subscriber
+        self.__handler = handler
+        self.__is_suppressed = False
+        
+    @property
+    def event(self):
+        return self.__event
+    
+    @property
+    def subscriber(self):
+        return self.__subscriber
+    
+    @property
+    def handler(self):
+        return self.__handler
+    
+    @property
+    def is_suppressed(self):
+        return self.__is_suppressed
+    
+    def suppress(self):
+        if not self.__is_suppressed:
+            self.__is_suppressed = True
+            return True
+        return False
+    
+    def release(self):
+        if self.__is_suppressed:
+            self.__is_suppressed = False
+            return True
+        return False
 
 
 class ITrigger:
@@ -119,21 +153,26 @@ class IEvent(ITrigger):
     def emit_args(self, eargs: EventArgs=None):
         raise InterfaceError(self, self.emit_args)
     
-    def subscribe(self, subscriber, delegate: Callable):
+    def subscribe(self, subscriber, delegate: EventHandler):
         raise InterfaceError(self, self.subscribe)
 
-    def unsubscribe(self, subscriber, delegate: Callable = None):
+    def unsubscribe(self, subscriber, delegate: EventHandler = None):
         raise InterfaceError(self, self.unsubscribe)
 
 
 class Event(IEvent):
-    def __init__(self, event_id = None) -> None:
+    def __init__(self, event_id = None, source=None) -> None:
         self.__event_id = event_id
-        self.subscribers: dict[object, list[EventHandler]] = {}
+        self.__source = source
+        self.__subscribers: dict[object, list[EventSubscription]] = {}
 
     @property
     def event_id(self):
         return self.__event_id
+    
+    @property
+    def subscribers(self):
+        return self.__subscribers
 
     @property
     def length(self):
@@ -143,13 +182,12 @@ class Event(IEvent):
     def has_subscribers(self) -> bool:
         return self.length > 0
     
-    def subscribe(self, subscriber, delegate: Callable):
+    def subscribe(self, subscriber, delegate: EventHandler):
         if subscriber not in self.subscribers:
-            self.subscribers[subscriber] = [delegate]
-        else:
-            self.subscribers[subscriber].append(delegate)
+            self.subscribers[subscriber] = []
+        self.subscribers[subscriber].append(EventSubscription(self, subscriber, delegate))
 
-    def unsubscribe(self, subscriber, delegate: Callable = None):
+    def unsubscribe(self, subscriber, delegate: EventHandler = None):
         if subscriber in self.subscribers:
             if delegate is not None:
                 self.subscribers[subscriber].remove(delegate)
@@ -170,9 +208,31 @@ class Event(IEvent):
 
     def emit_args(self, eargs: EventArgs=None):
         for subscriber in self.subscribers:
-            for delegate in self.subscribers[subscriber]:
-                delegate(eargs if eargs else EventArgs.empty(self.event_id))
-
+            for subscription in self.subscribers[subscriber]:
+                if not subscription.is_suppressed:
+                    subscription.handler(eargs if eargs else EventArgs.empty(self.event_id))
+    
+    def suppress(self, subscriber = None, delegate: Callable = None):
+        if subscriber is not None:
+            if subscriber in self.subscribers:
+                for subscription in self.subscribers[subscriber]:
+                    if delegate is None or subscription.handler == delegate:
+                        subscription.suppress()
+        else:
+            for subscriber in self.subscribers:
+                for subscription in self.subscribers[subscriber]:
+                    subscription.suppress()
+    
+    def release(self, subscriber = None, delegate: Callable = None):
+        if subscriber is not None:
+            if subscriber in self.subscribers:
+                for subscription in self.subscribers[subscriber]:
+                    if delegate is None or subscription.handler == delegate:
+                        subscription.release()
+        else:
+            for subscriber in self.subscribers:
+                for subscription in self.subscribers[subscriber]:
+                    subscription.release()
 
 
 class AsyncEvent:
@@ -198,9 +258,11 @@ class AsyncEvent:
 
 class EventManager:
     def __init__(self):
+        # TODO: make sure this still works with the addition of suppression and release of events
+        # add helper methods here to suppress/release
         self.not_empty = Event()
         self.empty = Event()
-        self.__events: dict[str,Event] = {}
+        self.__events: dict[str, Event] = {}
     
     @property
     def has_subscribers(self) -> bool:

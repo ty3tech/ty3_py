@@ -145,6 +145,18 @@ class Stopwatch:
         self.__duration = value
         
     @property
+    def elapsed(self):
+        """Get the elapsed time in seconds, if the Stopwatch is running. 
+        If it has finished, return the total duration.
+        Otherwise, returns 0.0."""
+        if self.__running:
+            return time.monotonic() - self.__start_time
+        elif self.__end_time > 0:
+            return self.__end_time - self.__start_time if self.__end_time > 0 else 0.0
+        else:
+            return 0.0
+        
+    @property
     def on_finished(self) -> Event:
         """Event triggered when the stopwatch finishes."""
         return self.__on_finished
@@ -157,11 +169,12 @@ class Stopwatch:
     @property
     def is_finished(self) -> bool:
         """Check if the stopwatch has finished running."""
-        return not self.__running and self.__end_time > 0.0
+        return not self.__running and self.__end_time > 0.0 and self.elapsed >= self.__duration
 
     def start(self, now: float = None):
         """Start the stopwatch."""
         self.__start_time = now if now else time.monotonic()
+        self.__end_time = 0.0
         self.__running = True
 
     def stop(self, now: float = None):
