@@ -98,6 +98,33 @@ class EventEnum(Enum):
         return obj
 
 
+class ITrigger:
+    def on(self, callback: EventHandler):
+        raise InterfaceError(self, self.on)      
+        
+    def off(self, callback: Optional[EventHandler] = None):
+        raise InterfaceError(self, self.off)
+
+    
+class IEvent(ITrigger):
+    @property
+    def event_id(self):
+        raise InterfaceError(self, self.event_id)
+        
+    def emit(self, *args, source=None, **kwargs):
+        raise InterfaceError(self, self.emit)
+
+    def emit_args(self, eargs: EventArgs=None):
+        raise InterfaceError(self, self.emit_args)
+    
+    def subscribe(self, subscriber, delegate: EventHandler):
+        raise InterfaceError(self, self.subscribe)
+
+    def unsubscribe(self, subscriber, delegate: EventHandler = None):
+        raise InterfaceError(self, self.unsubscribe)
+    
+
+
 class EventSubscription:
     def __init__(self, event: IEvent, subscriber, handler: EventHandler):
         self.__event = event
@@ -132,32 +159,6 @@ class EventSubscription:
             self.__is_suppressed = False
             return True
         return False
-
-
-class ITrigger:
-    def on(self, callback: EventHandler):
-        raise InterfaceError(self, self.on)      
-        
-    def off(self, callback: Optional[EventHandler] = None):
-        raise InterfaceError(self, self.off)
-
-    
-class IEvent(ITrigger):
-    @property
-    def event_id(self):
-        raise InterfaceError(self, self.event_id)
-        
-    def emit(self, *args, source=None, **kwargs):
-        raise InterfaceError(self, self.emit)
-
-    def emit_args(self, eargs: EventArgs=None):
-        raise InterfaceError(self, self.emit_args)
-    
-    def subscribe(self, subscriber, delegate: EventHandler):
-        raise InterfaceError(self, self.subscribe)
-
-    def unsubscribe(self, subscriber, delegate: EventHandler = None):
-        raise InterfaceError(self, self.unsubscribe)
 
 
 class Event(IEvent):

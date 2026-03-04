@@ -14,6 +14,7 @@ import pathvalidate
 import traceback
 import shutil
 from typing import Any, Callable, Dict, Union, Set, TypeAlias
+import hashlib
 
 
 PATH_TYPE_FILE = "$PATH_TYPE_FILE$"
@@ -175,6 +176,7 @@ class PathNode:
         self.__parent = None
         self.__parents = None
         self.__children = None
+        self.__checksum = None
         
         self.__stats = PathStats(self.path)
         
@@ -235,6 +237,19 @@ class PathNode:
     @property 
     def absolute(self) -> str:
         return str(self.path.absolute())
+    
+    @property
+    def checksum(self):
+        if not self.exists or not self.is_file:
+            return None
+        
+        if self.__checksum is None:
+            md5_hash = hashlib.md5()
+            with open(self.absolute, "rb") as f:
+                for chunk in iter(lambda: f.read(4096), b""):
+                    md5_hash.update(chunk)
+            self.__checksum = md5_hash.hexdigest()
+        return self.__checksum
     
     @property
     def has_root(self) -> bool:

@@ -2,6 +2,8 @@ from .__init__ import *
 from .events import Event
 from .log import warn
 from concurrent.futures import Executor
+from typing import Protocol, runtime_checkable
+import inspect
 
 
 def nano(ns:float) -> float:
@@ -21,6 +23,13 @@ def milli(ms:float) -> float:
     return ms / 1000
 
 
+@runtime_checkable
+class TimedActionHandler(Protocol):
+    def __call__(self, action: "TimedAction") -> None: ...
+    
+@runtime_checkable
+class ActionHandler(Protocol):
+    def __call__(self, *args, **kwargs) -> None: ...
 
 
 class TimedAction:
@@ -29,8 +38,8 @@ class TimedAction:
     REPEAT_ONCE = 1
     __NEXT_ID = 0
     
-    def __init__(self, action: callable, interval: float, repeat=0, run_immediately=False, name=None, 
-                 executor: Executor=None, *args, **kwargs):
+    def __init__(self, action: TimedActionHandler | ActionHandler, interval: float, repeat=0, 
+                run_immediately=False, name=None, executor: Executor=None, *args, **kwargs):
         self.__id = TimedAction.__NEXT_ID
         TimedAction.__NEXT_ID += 1
         self.__name = name if name else f"TimedAction{self.__id}"
@@ -60,6 +69,15 @@ class TimedAction:
         return self.__name
     
     @property
+    def executor(self) -> Executor | None:
+        """Get the executor used to run the action, or None if it runs on the calling thread."""
+        return self.__executor
+    @executor.setter
+    def executor(self, value: Executor | None):
+        """Set the executor used to run the action. If set to None, the action will run on the calling thread."""
+        self.__executor = value
+    
+    @property
     def on_finished(self):
         """Event triggered when the action finishes running. Only applies to actions that do not run indefinitely."""
         return self.__on_finished
@@ -80,10 +98,21 @@ class TimedAction:
 
     def run_action(self, *args, **kwargs):
         """force the action to run immediately. will update the last run time."""
-        if self.__executor is not None:
-            self.__executor.submit(self.__action, *(args if args else self.__args), **(kwargs if kwargs else self.__kwargs))
+        # https://docs.python.org/3/library/inspect.html
+        spec = inspect.getfullargspec(self.__action)
+        
+        if len(spec.args) > 1 and spec.annotations.get(spec.args[0], None) == TimedAction:
+            # if the first argument is annotated as a TimedAction, pass self as the first argument
+            args = (self, *(args if args else self.__args))
         else:
-            self.__action(*(args if args else self.__args), **(kwargs if kwargs else self.__kwargs))
+            args = args if args else self.__args
+
+        kwargs = kwargs if kwargs else self.__kwargs
+        
+        if self.__executor is not None:
+            self.__executor.submit(self.__action, *args, **kwargs)
+        else:
+            self.__action(*args, **kwargs)
         self.__stamp_last_run()
         self.__run_count += 1
         
