@@ -205,7 +205,8 @@ class Event(IEvent):
         self.unsubscribe(ANONYMOUS_SUBSCRIBER, callback)
 
     def emit(self, *args, source=None, **kwargs):
-        return self.emit_args(EventArgs(self.event_id, *args, source=source, **kwargs))
+        if self.has_subscribers:
+            return self.emit_args(EventArgs(self.event_id, *args, source=source, **kwargs))
 
     def emit_args(self, eargs: EventArgs=None):
         for subscriber in self.subscribers:
