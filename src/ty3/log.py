@@ -29,12 +29,13 @@ class LogSeverities(Enum):
     
 class LogEntry:
     def __init__(self, msg, severity: LogSeverities=LogSeverities.NONE, ex: Exception = None, source: object = None, 
-                 color: AnsiColors=None, newline: Optional[str]='\n', **kwargs):
+                 color: AnsiColors=None, newline: Optional[str]='\n', io: dict[LogSeverities, TextIO]=None, **kwargs):
         self.ex = ex
         self.severity: LogSeverities = severity
         self.source: object = source
         self.color: AnsiColors = color
         self.newline: Optional[str] = newline
+        self.io = io
         self.__timestamp = now()
         self.kwargs = kwargs
 
@@ -135,9 +136,9 @@ class LogWriter:
             return
 
         # self.write(entry.severity, entry.msg, ex=entry.ex, source=entry.source)
-        cfg = self.cfg
+        cfg = self.config
 
-        if not cfg.silent and (cfg.min_severity is None or severity.value <= cfg.min_severity.value):
+        if not cfg.silent and (cfg.min_severity is None or entry.severity.value <= cfg.min_severity.value):
             if not isinstance(entry, LogEntry):
                 warn(f"LogWriter.write_msg called with msg type: {type(entry)}, attempting to create LogEntry from it: {entry}")
                 if isinstance(entry, str) or isinstance(entry, Exception):
@@ -148,7 +149,7 @@ class LogWriter:
             msg = ""
 
             if cfg.print_severity:
-                msg = f"{severity.name} "
+                msg = f"{entry.severity.name} "
 
             if cfg.print_timestamp:
                 msg = f"{entry.timestamp}: "
@@ -166,37 +167,35 @@ class LogWriter:
                     
             msg = f"{msg} {entry.msg}"
 
-            io = cfg.io.get(severity, None) if cfg.io else None
+            io = cfg.io.get(entry.severity, None) if cfg.io else None
 
-            if io is not None:
-            
             if cfg.write_to_stdout:
-                if severity == LogSeverities.ERROR:
-                    error(msg, ex=ex, trace=sys.exc_info()[2], print_stack=self.print_stack)
-                elif severity == LogSeverities.WARN:
+                if entry.severity == LogSeverities.ERROR:
+                    error(msg, ex=entry.ex, trace=sys.exc_info()[2], print_stack=self.print_stack)
+                elif entry.severity == LogSeverities.WARN:
                     warn(msg)
-                elif severity == LogSeverities.INFO:
+                elif entry.severity == LogSeverities.INFO:
                     info(msg)
-                elif severity == LogSeverities.VERBOSE:
+                elif entry.severity == LogSeverities.VERBOSE:
                     verbose(msg)
-                elif severity == LogSeverities.DEBUG:
+                elif entry.severity == LogSeverities.DEBUG:
                     log(msg, color=AnsiColors.YELLOW)
                 else:
                     log(msg, color=AnsiColors.DEFAULT)
 
-            if self.cfg.write_to_click and click:
-                click.echo(msg, file=io, nl=newline != None and newline != "", color=color != None)
+            if cfg.write_to_click and click:
+                click.echo(msg, file=io, nl=entry.newline is not None and entry.newline != "", color=entry.color != None)
                 
             if self.write_to_journal:
                 if source is None and self.name is None:
                     error("LogWriter.write called without source or name, cannot write to systemd journal without identifier")
                 else:
                     try:
-                        id = self.name if self.name else source if source else self.source if self.source else "LogWriter"
-                        if not isinstance(id, str):
-                            id = str(id)
+                        log_id = self.name if self.name else source if source else self.source if self.source else "LogWriter"
+                        if not isinstance(log_id, str):
+                            log_id = str(log_id)
 
-                        result = journal.send(f"{id}: {msg}", SYSLOG_IDENTIFIER=id, PRIORITY=severity.value)
+                        result = journal.send(f"{log_id}: {msg}", SYSLOG_IDENTIFIER=log_id, PRIORITY=entry.severity.value)
                         if result is not None:
                             verbose(f"Systemd journal write result: {result}")
                     except Exception as ex:

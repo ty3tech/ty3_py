@@ -1,11 +1,10 @@
-from ast import arg
 import datetime
 import enum
 import threading
 import asyncio
-from .__init__ import is_null_or_empty
-from .log import *
-from .linq import *
+from ty3.__init__ import is_null_or_empty
+from ty3.log import *
+from ty3.linq import *
 from io import TextIOWrapper
 from genericpath import exists
 import os
@@ -910,10 +909,8 @@ def is_valid_path_str(path_str: str) -> bool:
 
 
 class WalkResult(tuple[PathNode, int]):
-    def __init__(self, path: PathNode, depth: int):
-        super().__init__([path, depth])
-        # self.path = path
-        # self.depth = depth
+    def __new__(cls, path: PathNode, depth: int):
+        return super(WalkResult, cls).__new__(cls, (path, depth))
 
     @property
     def path(self) -> PathNode:
@@ -956,7 +953,7 @@ def __walk(node: PathNode, root: PathNode=None, depth = 0, ignore: list[str] = N
                     # but we should still keep walking them unless they are explicitely ignored by another rule
                     yield WalkResult(pnode, depth)
                     if on_node:
-                        on_node(pnode)
+                        on_node(pnode, depth)
 
             if pnode.is_dir:
                 thread = threading.Thread(target=__walk, args=(pnode, root, depth + 1, ignore, include, check_parent_dirs, on_node))
@@ -976,7 +973,7 @@ def walk(root: PathType, ignore: list[str] = None, include: list[str] = None, ch
         if __emit_dirs(include, ignore):
             yield WalkResult(pnode, 0)
             if on_node:
-                on_node(pnode)
+                on_node(pnode, 0)
 
         if pnode.is_dir:
             yield from __walk(pnode, 
