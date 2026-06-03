@@ -59,15 +59,43 @@ class LogEntry:
     
     def __repr__(self):
         return f"LogEntry({self.msg!r}, {self.severity!r}, {self.source!r})"
-    
+
+
+
+class LogConfig:
+    def __init__(self, min_severity: LogSeverities = LogSeverities.INFO, write_to_journal=True, write_to_stdout=True, write_to_stderr=False,
+                error_thresh=LogSeverities.ERROR, print_inner_ex: bool = True, print_stack = True, print_name=True, print_source=False, silent=False,
+                log_color: bool = True, spacer_str: str = "   ", depth_section_chars = [("*", "#"), ("+", "-"), (",", ".")],
+                print_severity=True, print_timestamp=False, write_to_click=False, io: dict[LogSeverities, TextIO]=None):
+        self.min_severity = min_severity
+        self.write_to_journal = write_to_journal
+        self.write_to_stdout = write_to_stdout
+        self.write_to_stderr = write_to_stderr
+        self.write_to_click = write_to_click
+        self.error_thresh = error_thresh
+        self.print_inner_ex = print_inner_ex
+        self.print_stack = print_stack
+        self.print_name = print_name
+        self.print_source = print_source
+        self.print_severity = print_severity
+        self.print_timestamp = print_timestamp
+        self.silent = silent
+        self.log_color = log_color
+        self.spacer_str = spacer_str
+        self.depth_section_chars = depth_section_chars
+        self.io = io
     
 class LogWriter:
-    def __init__(self, source=None, name:str=None, min_sev: LogSeverities = LogSeverities.INFO, 
+    SILENT: bool = False
+    DEF_LOG_LEVEL: LogSeverities = LogSeverities.INFO
+    
+    def __init__(self, source=None, name:str=None, cfg: LogConfig=None, min_sev: LogSeverities = None, 
                 write_to_journal=True, write_to_stdout=True, print_inner_ex: bool = True, print_stack = True,
                 print_name=True, print_source=False, silent=False):
         self.source: object = source
         self.name: str = name or (self.source.__class__.__name__ if hasattr(self.source, '__class__') else str(self.source))
-        self.min_sev: LogSeverities = min_sev
+        self.config: LogConfig = cfg or LogConfig()
+        self.min_sev: LogSeverities = min_sev if min_sev is not None else LogWriter.DEF_LOG_LEVEL
         self.write_to_journal = write_to_journal
         self.write_to_stdout = write_to_stdout
         self.print_inner_ex = print_inner_ex
@@ -75,11 +103,106 @@ class LogWriter:
         self.print_name = print_name
         self.print_source = print_source
         self.silent = silent
-        
-    def write_msg(self, msg: LogEntry):
-        self.write(msg.severity, msg.msg, ex=msg.ex, source=msg.source)
+    
+    def __print_exception(ex: Exception, trace=None, print_stack = PRINT_STACK_DEFAULT, io: TextIO=None):
+        if trace:
+            ex = ex.with_traceback(trace)
+        else:
+            ex = ex.with_traceback(sys.exc_info()[2])
             
-    def write(self, severity: LogSeverities, msg, ex: Exception = None, source: object = None):
+        if isinstance(ex, ExceptionGroup):
+            for e in ex.exceptions:
+                __print_exception(e, io=io, trace=trace, print_stack=PRINT_STACK_DEFAULT)
+        else:
+            __print(LogEntry(f"ERROR: {str(ex)}", color=AnsiColors.RED, severity=LogSeverities.ERROR), io=io)
+            
+        # TODO: review this, many ways to do this and not sure which is best
+        if trace and not silent:
+            __change_color(AnsiColors.YELLOW)
+            traceback.print_tb(trace)
+            __change_color(AnsiColors.RESET)
+        elif print_stack and not silent:
+            exc_type, exc_value, exc_traceback = sys.exc_info()
+            if exc_type is not None or exc_value is not None or exc_traceback is not None:
+                lines = traceback.format_exception(exc_type, exc_value, exc_traceback, limit=8)
+                for line in lines:
+                    for subline in line.split("\n"):
+                        if subline:
+                            __print(LogEntry(subline, color=AnsiColors.YELLOW, severity=LogSeverities.ERROR), io=io)
+    
+    def write_msg(self, entry: LogEntry):
+        if entry is None:
+            return
+
+        # self.write(entry.severity, entry.msg, ex=entry.ex, source=entry.source)
+        cfg = self.cfg
+
+        if not cfg.silent and (cfg.min_severity is None or severity.value <= cfg.min_severity.value):
+            if not isinstance(entry, LogEntry):
+                warn(f"LogWriter.write_msg called with msg type: {type(entry)}, attempting to create LogEntry from it: {entry}")
+                if isinstance(entry, str) or isinstance(entry, Exception):
+                    entry = LogEntry(entry)
+                else:
+                    entry = LogEntry(str(entry))
+            
+            msg = ""
+
+            if cfg.print_severity:
+                msg = f"{severity.name} "
+
+            if cfg.print_timestamp:
+                msg = f"{entry.timestamp}: "
+
+            if cfg.print_name and self.name is not None:
+                msg = f"[{self.name}]"
+
+            if cfg.print_source:
+                source = entry.source if entry.source else self.source
+                if source is not None and not isinstance(source, str):
+                    source = str(source)
+                    
+                if source is not None:
+                    msg = f"{msg}<{source}>"
+                    
+            msg = f"{msg} {entry.msg}"
+
+            io = cfg.io.get(severity, None) if cfg.io else None
+
+            if io is not None:
+            
+            if cfg.write_to_stdout:
+                if severity == LogSeverities.ERROR:
+                    error(msg, ex=ex, trace=sys.exc_info()[2], print_stack=self.print_stack)
+                elif severity == LogSeverities.WARN:
+                    warn(msg)
+                elif severity == LogSeverities.INFO:
+                    info(msg)
+                elif severity == LogSeverities.VERBOSE:
+                    verbose(msg)
+                elif severity == LogSeverities.DEBUG:
+                    log(msg, color=AnsiColors.YELLOW)
+                else:
+                    log(msg, color=AnsiColors.DEFAULT)
+
+            if self.cfg.write_to_click and click:
+                click.echo(msg, file=io, nl=newline != None and newline != "", color=color != None)
+                
+            if self.write_to_journal:
+                if source is None and self.name is None:
+                    error("LogWriter.write called without source or name, cannot write to systemd journal without identifier")
+                else:
+                    try:
+                        id = self.name if self.name else source if source else self.source if self.source else "LogWriter"
+                        if not isinstance(id, str):
+                            id = str(id)
+
+                        result = journal.send(f"{id}: {msg}", SYSLOG_IDENTIFIER=id, PRIORITY=severity.value)
+                        if result is not None:
+                            verbose(f"Systemd journal write result: {result}")
+                    except Exception as ex:
+                        error(f"Failed to write to systemd journal: {ex}", ex)
+            
+    def write(self, severity: LogSeverities, msg, ex: Exception = None, source: object = None, io: TextIO=None):
         if not self.silent and (self.min_sev is None or severity.value <= self.min_sev.value):
             if isinstance(msg, LogEntry):
                 warn(f"LogWriter.write called with LogEntry, ignoring additional LogEntry properties: {msg}")
@@ -121,6 +244,9 @@ class LogWriter:
                     log(msg, color=AnsiColors.YELLOW)
                 else:
                     log(msg, color=AnsiColors.DEFAULT)
+
+            if self.cfg.write_to_click and click:
+                click.echo(msg, file=io, nl=newline != None and newline != "", color=color != None)
                 
             if self.write_to_journal:
                 if source is None and self.name is None:
@@ -168,6 +294,7 @@ LOG_THRESHOLD: LogSeverities = LogSeverities.INFO
 LOG_SILENT: bool = False
 LOG_COLOR: bool = True
 
+__DEF_LOG_WRITER = LogWriter()
 
 def __get_terminal_width():
     try:
@@ -184,15 +311,16 @@ def __print(entry: LogEntry, io: TextIO=None) -> None:
     color: AnsiColors = entry.color
     newline: Optional[str] = entry.newline
     severity: LogSeverities = entry.severity
+    cfg = __DEF_LOG_WRITER.config
 
-    threshold = LOG_THRESHOLD
+    threshold = cfg.min_severity
     if severity.value > threshold.value:
         return
     
     # if not silent and not env_get().get_bool("LOG_SILENT", False):
-    if not silent and not LOG_SILENT:
+    if not cfg.silent:
         plain_msg = msg
-        if color and LOG_COLOR:
+        if color and cfg.log_color:
             msg = f'{__space(d)}%s%s%s' % (color.value, msg, AnsiColors.RESET.value)
         else:
             msg = f'{__space(d)}{msg}'
