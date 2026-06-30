@@ -1,13 +1,15 @@
 import traceback
 import sys
 import os
-import click
 from typing import Optional, TextIO
 from enum import Enum
 from .__init__ import *
 from .events import Event
 import logging
-from systemd import journal
+if module_exists("click"):
+    import click
+if module_exists("systemd"):
+    from systemd import journal
 
 PRINT_STACK_DEFAULT = True
 
@@ -183,10 +185,10 @@ class LogWriter:
                 else:
                     log(msg, color=AnsiColors.DEFAULT)
 
-            if cfg.write_to_click and click:
+            if cfg.write_to_click and module_exists("click"):
                 click.echo(msg, file=io, nl=entry.newline is not None and entry.newline != "", color=entry.color != None)
                 
-            if self.write_to_journal:
+            if self.write_to_journal and module_exists("systemd"):
                 if source is None and self.name is None:
                     error("LogWriter.write called without source or name, cannot write to systemd journal without identifier")
                 else:

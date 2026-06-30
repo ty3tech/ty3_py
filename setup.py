@@ -12,4 +12,7 @@ license='MIT',
 packages=find_namespace_packages(where='src'),
 # packages=find_packages(where="src"),
 package_dir={"":"src"},
+install_requires=[
+    "pathvalidate",
+],
 zip_safe=False)
