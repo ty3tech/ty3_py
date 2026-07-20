@@ -8,8 +8,12 @@ from .events import Event
 import logging
 if module_exists("click"):
     import click
+else:
+    click = None
 if module_exists("systemd"):
     from systemd import journal
+else:
+    journal = None
 
 PRINT_STACK_DEFAULT = True
 

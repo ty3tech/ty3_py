@@ -12,7 +12,7 @@ import pathlib
 import pathvalidate
 import traceback
 import shutil
-from typing import Any, Callable, Dict, Union, Set, TypeAlias
+from typing import Any, Callable, Dict, Iterable, Union, Set, TypeAlias
 import hashlib
 
 
@@ -62,16 +62,218 @@ class PathStatType(enum.Enum):
     UID = "st_uid"
 
 
-class PathStats:
-    MTIME = "st_mtime"
+class PathFilterValueType(enum.Enum):
+    TEXT = "text"
+    NUMBER = "number"
+    DATETIME = "datetime"
+    BOOLEAN = "boolean"
+
+
+class PathFilterMatchType(enum.Enum):
+    EQUAL = "equal"
+    NOT_EQUAL = "not_equal"
+    STARTSWITH = "startswith"
+    ENDSWITH = "endswith"
+    CONTAINS = "contains"
+    GREATER = "greater"
+    LESSER = "lesser"
+    CUSTOM = "custom"
+
+
+class PathFilterGrouping(enum.Enum):
+    AND = "and"
+    OR = "or"
+    NOT = "not"
+
+
+class PathFilterType:
+    def __init__(self, name: str, filter_type: PathFilterValueType, stat: PathStatType = None, value_func: Callable[[PathType], Any] = None,
+                filter_func: Callable[[PathType], bool] = None, compare_func: Callable[[PathType, PathType], int] = None,
+                sort_func: Callable[[Iterable[PathType]], Iterable[PathType]] = None):
+        self.__name = name
+        self.__filter_type = filter_type
+        self.__stat = stat
+        self.__value_func = value_func
+        self.__filter_func = filter_func
+        self.__compare_func = compare_func
+        self.__sort_func = sort_func
+
+    @property
+    def name(self) -> str:
+        return self.__name
     
+    @property
+    def filter_type(self) -> PathFilterValueType:
+        return self.__filter_type
+    
+    @property
+    def stat(self) -> PathStatType:
+        return self.__stat
+    
+    @property
+    def value_func(self) -> Callable[[PathType], Any]:
+        return self.__value_func
+
+    @property
+    def filter_func(self) -> Callable[[PathType], bool]:
+        return self.__filter_func
+    
+    @property
+    def compare_func(self) -> Callable[[PathType, PathType], int]:
+        return self.__compare_func
+
+    @property
+    def sort_func(self) -> Callable[[Iterable[PathType]], Iterable[PathType]]:
+        return self.__sort_func
+
+
+class PathFilterTypes:
+    NAME = PathFilterType("name", PathFilterValueType.TEXT, value_func=lambda p: path(p).name)
+    EXT = PathFilterType("ext", PathFilterValueType.TEXT, value_func=lambda p: path(p).ext)
+    SIZE = PathFilterType("size", PathFilterValueType.NUMBER, stat=PathStatType.SIZE, value_func=lambda p: path(p).stats.size)
+    MODIFIED = PathFilterType("modified", PathFilterValueType.DATETIME, stat=PathStatType.MTIME, value_func=lambda p: datetime.datetime.fromtimestamp(path(p).stats.mtime))
+    ACCESSED = PathFilterType("accessed", PathFilterValueType.DATETIME, stat=PathStatType.ATIME, value_func=lambda p: datetime.datetime.fromtimestamp(path(p).stats.atime))
+    CREATED = PathFilterType("created", PathFilterValueType.DATETIME, stat=PathStatType.CTIME, value_func=lambda p: datetime.datetime.fromtimestamp(path(p).stats.ctime))
+    DIR = PathFilterType("dir", PathFilterValueType.BOOLEAN, value_func=lambda p: path(p).is_dir)
+    FILE = PathFilterType("file", PathFilterValueType.BOOLEAN, value_func=lambda p: path(p).is_file)
+    EMPTY = PathFilterType("empty", PathFilterValueType.BOOLEAN, value_func=lambda p: (path(p).is_file and path(p).stats.size == 0) or (path(p).is_dir and len(path(p).children) == 0))
+
+
+class PathFilterBase:
+    DEFAULT_GROUPING = PathFilterGrouping.AND
+    
+    def __init__(self, inclusive: bool, match_func: Callable[[PathNode], bool]):
+        self.inclusive = inclusive
+        self.match_func = match_func
+
+
+class PathFilter(PathFilterBase):
+    def __init__(self, filter_type: PathFilterType, value: Any = None, match_type: PathFilterMatchType = PathFilterMatchType.EQUAL, inclusive: bool = True, match_func: Callable[[PathNode], bool] = None):
+        self.filter_type = filter_type
+        self.value = value
+        if match_func is not None:
+            super().__init__(inclusive, match_func)
+            self.match_type = PathFilterMatchType.CUSTOM
+        else:
+            self.match_type = match_type
+            super().__init__(inclusive, lambda x: (
+                filter_type.value_func(x) == value if match_type == PathFilterMatchType.EQUAL else
+                filter_type.value_func(x) != value if match_type == PathFilterMatchType.NOT_EQUAL else
+                filter_type.value_func(x).startswith(value) if match_type == PathFilterMatchType.STARTSWITH else
+                filter_type.value_func(x).endswith(value) if match_type == PathFilterMatchType.ENDSWITH else
+                value in filter_type.value_func(x) if match_type == PathFilterMatchType.CONTAINS else
+                filter_type.value_func(x) > value if match_type == PathFilterMatchType.GREATER else
+                filter_type.value_func(x) < value if match_type == PathFilterMatchType.LESSER else
+                True
+            ))
+            
+
+class PathFilterGroup(PathFilterBase):
+    def __init__(self, filters: PathFilterBase | list[PathFilterBase], grouping: PathFilterGrouping = PathFilterGrouping.AND, inclusive: bool = True):
+        if isinstance(filters, PathFilterBase):
+            filters = [filters]
+        self.filters = filters
+        self.grouping = grouping
+        super().__init__(inclusive, self.__is_match)
+
+    def __is_match(self, node: PathNode) -> bool:
+        match_count = 0
+        for filter in self.filters:
+            if is_filter_include(node, filter):
+                match_count += 1
+
+        if self.grouping == PathFilterGrouping.AND:
+            return match_count == len(self.filters)
+        elif self.grouping == PathFilterGrouping.OR:
+            return match_count > 0
+        elif self.grouping == PathFilterGrouping.NOT:
+            return match_count == 0
+        else:
+            error(f"Invalid PathFilterGrouping: {self.grouping}")
+            return False
+            
+
+class PathSort:
+    def __init__(self, filter: PathFilterType, ascending: bool = True):
+        self.__filter = filter
+        self.__ascending = ascending
+
+    @property
+    def filter(self) -> PathFilterType:
+        return self.__filter
+
+    @property
+    def ascending(self) -> bool:
+        return self.__ascending
+    
+
+def is_filter_include(node: PathNode, filters: PathFilterBase | list[PathFilterBase] | None, default_include: bool = False) -> bool:
+    if filters is None:
+        return True
+    
+    if isinstance(filters, PathFilterBase):
+        filters = [filters]
+
+    if len(filters) == 0:
+        return False
+    
+    match_count = 0
+
+    for filter in filters:
+        if filter.match_func(node):
+            if filter.inclusive:
+                match_count += 1
+        
+    if PathFilterBase.DEFAULT_GROUPING == PathFilterGrouping.AND:
+        return match_count == len(filters)
+    elif PathFilterBase.DEFAULT_GROUPING == PathFilterGrouping.OR:
+        return match_count > 0
+    elif PathFilterBase.DEFAULT_GROUPING == PathFilterGrouping.NOT:
+        return match_count == 0            
+    
+    return default_include
+
+
+def is_filter_exclude(node: PathNode, filters: PathFilterBase | list[PathFilterBase] | None, default_exclude: bool = False) -> bool:
+    if filters is None :
+        return False
+    
+    if isinstance(filters, PathFilterBase):
+        filters = [filters]
+
+    if len(filters) == 0:
+        return False
+    
+    match_count = 0
+
+    for filter in filters:
+        if not filter.match_func(node) or not filter.inclusive:
+            match_count += 1
+
+    if PathFilterBase.DEFAULT_GROUPING == PathFilterGrouping.AND:
+        return match_count == len(filters)
+    elif PathFilterBase.DEFAULT_GROUPING == PathFilterGrouping.OR:
+        return match_count > 0
+    elif PathFilterBase.DEFAULT_GROUPING == PathFilterGrouping.NOT:
+        return match_count == 0            
+
+    return default_exclude
+
+
+class PathStats:
     def __init__(self, path: pathlib.Path):
         if path is not None and path.exists():
-            if getattr(path, "stat"):
-                self.__stats = path.stat()
-            elif getattr(path, "stats"):
-                self.__stats = path.stats()
-            else:
+            stats_func = getattr(path, "stat", None)
+            if callable(stats_func):
+                self.__stats = stats_func()
+            
+            if self.__stats is None:
+                stats_func = getattr(path, "stats", None)
+                if callable(stats_func):
+                    self.__stats = stats_func()
+
+            if self.__stats is None:
+                error(f"PathStats: path {path} does not have stat or stats attribute")
                 self.__stats = {}
         else:
             self.__stats = {}
@@ -120,7 +322,7 @@ class PathNode:
     INCLUDE_EXT_DOT = True
     
     @staticmethod
-    def _get_path(node: PathType) -> pathlib.Path:
+    def _get_path(node: PathType) -> pathlib.Path | None:
         if isinstance(node, PathNode):
             return node.path
         elif isinstance(node, str):
@@ -154,23 +356,26 @@ class PathNode:
     
     
     def __init__(self, path: PathType, is_parent_dir = False, root_dir: PathNode | None = None):
-        path = PathNode._get_path(path)
+        _path = PathNode._get_path(path)
+
+        if _path is None:
+            raise ValueError(f"invalid path: {path}")
             
-        itilde = str(path).find("~")
+        itilde = str(_path).find("~")
         if itilde >= 0:
             if itilde == 0 and root_dir is None:
-                root_dir = PathNode(path.home())
-            path = pathlib.Path.expanduser(path)
+                root_dir = PathNode(pathlib.Path.home())
+            _path = pathlib.Path.expanduser(_path)
 
         self.__root_dir = root_dir
 
-        if not os.path.isabs(path):
-            path = pathlib.Path(self.root_dir.path, path)
+        if not os.path.isabs(_path):
+            _path = pathlib.Path(self.root_dir.path, _path)
             
-        if isinstance(path, str):
-            path =  pathlib.Path(path)
-        
-        self.__path = path
+        if isinstance(_path, str):
+            _path =  pathlib.Path(_path)
+
+        self.__path = _path
         self.__is_parent_dir = is_parent_dir
         self.__parent = None
         self.__parents = None
@@ -355,7 +560,13 @@ class PathNode:
             if self.is_dir:
                 return self.mkdir()
             elif self.is_file:
-                return self.create_file(self.name)
+                result = self.create_file(self.name)
+                if result is not None:
+                    try:
+                        result.close()
+                    except Exception as ex:
+                        error(f"failed to close file {self.absolute}: {ex}")
+                return result is not None
             else:
                 error(f"cannot ensure exists for path {self.absolute}, not a file or dir")
                 return False
@@ -373,11 +584,45 @@ class PathNode:
     def sub(self, *paths):
         return PathNode(pathlib.Path(self.dir.path, *paths))
     
-    def walk(self, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
-        yield from walk(self, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)
+    def list(self, filters: PathFilterBase | list[PathFilterBase] = None, sort: PathSort = None, ignore: list[str] = None, 
+            include: list[str] = None, recursive = False, check_parent_dirs = False, on_node: Callable[[PathNode], Any] = None) -> list[PathNode]:
+        if self is None or not self.exists:
+            return []
+        elif not self.is_dir:
+            return [self]
+        else:
+            nodes = list(n.path for n in walk(self, filters=filters, ignore=ignore, include=include, recursive=recursive, check_parent_dirs=check_parent_dirs, on_node=on_node))
+
+            # if filters:
+            #     _nodes = []
+            #     for n in nodes:
+            #         if n is not None and isinstance(n, PathNode):
+            #             if is_filter_include(n, filters):
+            #                 _nodes.append(n)
+            #     nodes = _nodes
+            # if sort:
+            #     nodes.sort(key=lambda n: sort.filter.value_func(n), reverse=not sort.ascending)
+
+            return nodes
+        
+    def first(self, filters: PathFilter | list[PathFilter] = None, sort: PathSort = None, ignore: list[str] = None, 
+            include: list[str] = None, recursive = False, check_parent_dirs = False, on_node: Callable[[PathNode], Any] = None) -> PathNode | None:
+        # TODO: improve performance here if possible by not listing all nodes if not necessary
+        if filters is None and sort is None and ignore is None and include is None and not recursive and not check_parent_dirs and on_node is None:
+            return self.children[0] if len(self.children) > 0 else None
+        elif filters is None and sort is None:
+            # if no sort or filter, we can just return the first node that matches the ignore/include/recursive/check_parent_dirs/on_node criteria
+            for n in self.walk(filters=filters, ignore=ignore, include=include, recursive=recursive, check_parent_dirs=check_parent_dirs, on_node=on_node):
+                return n
+        else:
+            nodes = self.list(filters=filters, sort=sort, ignore=ignore, include=include, recursive=recursive, check_parent_dirs=check_parent_dirs, on_node=on_node)
+            return nodes[0] if len(nodes) > 0 else None
     
-    async def walk_async(self, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
-        await walk_async(self, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)
+    def walk(self, filters: PathFilter | list[PathFilter] = None, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
+        yield from walk(self, filters=filters, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)
+    
+    async def walk_async(self, filters: PathFilter | list[PathFilter] = None, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
+        await walk_async(self, filters=filters, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)
     
     def rolling_file_increment(self, naming_convention: RollingFileConvention = RollingFileConvention.DATE) -> "PathNode | None":
         file: PathNode = self
@@ -753,6 +998,22 @@ class PathNode:
     
     def __repr__(self) -> str:
         return self.print(path_rel=PathRel.ABSOLUTE)
+
+    def __add__(self, other):
+        if isinstance(other, str):
+            return str(self) + other
+        elif isinstance(other, PathType):
+            return path(self, other, root_dir=self.root_dir)
+        else:
+            raise TypeError(f"unsupported operand type(s) for +: 'PathNode' and '{type(other).__name__}'")
+        
+    def __radd__(self, other):
+        if isinstance(other, str):
+            return other + str(self)
+        elif isinstance(other, PathType):
+            return path(other, self)
+        else:
+            raise TypeError(f"unsupported operand type(s) for +: '{type(other).__name__}' and 'PathNode'")
     
 
 
@@ -908,10 +1169,11 @@ def is_valid_path_str(path_str: str) -> bool:
     return PathNode.is_valid_path_str(path_str)
 
 
-class WalkResult(tuple[PathNode, int]):
-    def __new__(cls, path: PathNode, depth: int):
-        return super(WalkResult, cls).__new__(cls, (path, depth))
+class WalkResult(tuple[PathNode, int, PathNode]):
+    def __new__(cls, path: PathNode, depth: int, root: PathNode):
+        return super(WalkResult, cls).__new__(cls, (path, depth, root))
 
+    # TODO: remove one of the path/node properties, they are redundant
     @property
     def path(self) -> PathNode:
         return self[0]
@@ -923,72 +1185,80 @@ class WalkResult(tuple[PathNode, int]):
     @property
     def depth(self) -> int:
         return self[1]
+    
+    @property
+    def root(self) -> PathNode:
+        return self[2]
 
 
 class WalkThread(threading.Thread):
-    def __init__(self, path: PathNode, root: PathNode=None, depth = 0, ignore: list[str] = None, include: list[str] = None, check_parent_dirs=False, on_node = None):
+    def __init__(self, path: PathNode, root: PathNode=None, depth = 0, filters: PathFilterBase | list[PathFilterBase] = None, ignore: list[str] = None, include: list[str] = None, recursive = True, check_parent_dirs=False, on_node = None):
         self.path = path
         self.root = root
         self.depth = depth
+        self.filters = filters
         self.ignore = ignore
         self.include = include
+        self.recursive = recursive
         self.check_parent_dirs = check_parent_dirs
         self.on_node = on_node
         threading.Thread.__init__(self)
         
     def run(self):
-        yield from __walk(self.path, self.root, self.depth, self.ignore, self.include, self.check_parent_dirs, self.on_node)
+        yield from __walk(self.path, self.root, self.depth, self.filters, self.ignore, self.include, self.recursive, self.check_parent_dirs, self.on_node)
         
         
-def __walk(node: PathNode, root: PathNode=None, depth = 0, ignore: list[str] = None, include: list[str] = None, check_parent_dirs=False, on_node = None):
+def __walk(node: PathNode, root: PathNode=None, depth = 0, filters: PathFilterBase | list[PathFilterBase] = None, ignore: list[str] = None, include: list[str] = None, recursive = True, check_parent_dirs=False, on_node = None):
     # TODO: change all these functions to use PathNode instead of pathlib.Path
     pnode = None
     try:
         for p in os.listdir(node.path):
             pnode = path(node.path, p, root_dir=root.root_dir)
 
-            if not __is_ignored(ignore, pnode, check_parent_dirs=check_parent_dirs) and __is_included(include, pnode, check_parent_dirs=check_parent_dirs):
+            if not __is_ignored(ignore, pnode, check_parent_dirs=check_parent_dirs) and __is_included(include, pnode, check_parent_dirs=check_parent_dirs) and is_filter_include(pnode, filters):
                 if pnode.is_file or __emit_dirs(include, ignore):
                     # don't emit dirs if they are ignored as a type (PATH_TYPE_DIR), 
                     # but we should still keep walking them unless they are explicitely ignored by another rule
-                    yield WalkResult(pnode, depth)
+                    yield WalkResult(pnode, depth, root)
                     if on_node:
                         on_node(pnode, depth)
 
-            if pnode.is_dir:
-                thread = threading.Thread(target=__walk, args=(pnode, root, depth + 1, ignore, include, check_parent_dirs, on_node))
-                thread.start
-                yield from __walk(pnode, root=root, ignore=ignore, include=include, depth=depth + 1, on_node=on_node)
+            if pnode.is_dir and recursive:
+                thread = threading.Thread(target=__walk, args=(pnode, root, depth + 1, filters, ignore, include, recursive, check_parent_dirs, on_node))
+                thread.start()
+                yield from __walk(pnode, root=root, filters=filters, ignore=ignore, include=include, recursive=recursive, depth=depth + 1, on_node=on_node)
     except Exception as ex:
-        print(f"EXCEPTION at node: {pnode.path}")
+        print(f"EXCEPTION at node: {pnode.path if pnode else node.path}")
         traceback.print_exception(ex)
 
-def walk(root: PathType, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
+def walk(root: PathType, filters: PathFilterBase | list[PathFilterBase] = None, ignore: list[str] = None, include: list[str] = None, recursive = True, check_parent_dirs = False, on_node = None):
     if isinstance(root, PathNode):
         pnode = root
     else:
         pnode = path(root, root_dir=root)
         
     if pnode.exists:
-        if __emit_dirs(include, ignore):
-            yield WalkResult(pnode, 0)
+        if __emit_dirs(include, ignore) and is_filter_include(pnode, filters):
+            yield WalkResult(pnode, 0, pnode)
             if on_node:
                 on_node(pnode, 0)
 
         if pnode.is_dir:
             yield from __walk(pnode, 
-                            root=root,
+                            root=pnode,
+                            filters = filters,
                             ignore = ignore,
                             include = include,
+                            recursive = recursive,
                             check_parent_dirs=check_parent_dirs,
                             depth=1, 
                             on_node=on_node)
     
 
 
-async def __walk_async(node: PathNode, root: PathNode, depth, ignore: list[str], 
-                        include: list[str], check_parent_dirs, on_node: Callable[[PathNode, int], None], 
-                        group: asyncio.TaskGroup, tasks: list[asyncio.Task]):
+async def __walk_async(node: PathNode, root: PathNode, depth, filters: PathFilterBase | list[PathFilterBase] = None, ignore: list[str] = None, 
+                        include: list[str] = None, check_parent_dirs = False, on_node: Callable[[PathNode, int], None] = None, 
+                        group: asyncio.TaskGroup = None, tasks: list[asyncio.Task] = None):
     # TODO: change all these functions to use PathNode instead of pathlib.Path
     def __task_done(task: asyncio.Task):
         tasks.remove(task)
@@ -999,7 +1269,7 @@ async def __walk_async(node: PathNode, root: PathNode, depth, ignore: list[str],
         for p in os.listdir(node.path):
             pnode = path(node.path, p, root_dir=root.root_dir)
 
-            if not __is_ignored(ignore, pnode, check_parent_dirs=check_parent_dirs) and __is_included(include, pnode, check_parent_dirs=check_parent_dirs):
+            if not __is_ignored(ignore, pnode, check_parent_dirs=check_parent_dirs) and __is_included(include, pnode, check_parent_dirs=check_parent_dirs) and is_filter_include(pnode, filters):
                 if pnode.is_file or __emit_dirs(include, ignore):
                     # don't emit dirs if they are ignored as a type (PATH_TYPE_DIR), 
                     # but we should still keep walking them unless they are explicitely ignored by another rule
@@ -1007,7 +1277,7 @@ async def __walk_async(node: PathNode, root: PathNode, depth, ignore: list[str],
 
             if pnode.is_dir:
                 if len(tasks) < 30:
-                    coro = __walk_async(pnode, root=root, ignore=ignore, include=include, 
+                    coro = __walk_async(pnode, root=root, filters=filters, ignore=ignore, include=include, 
                                         check_parent_dirs=check_parent_dirs, depth=depth + 1, 
                                         on_node=on_node, group=group, tasks=tasks)
                     task = group.create_task(coro)
@@ -1015,16 +1285,16 @@ async def __walk_async(node: PathNode, root: PathNode, depth, ignore: list[str],
                     tasks.append(task)
                     # verbose(f"coros: {len(tasks)}")
                 else:
-                    await __walk_async(pnode, root=root, ignore=ignore, include=include, 
+                    await __walk_async(pnode, root=root, filters=filters, ignore=ignore, include=include, 
                                         check_parent_dirs=check_parent_dirs, depth=depth + 1, 
                                         on_node=on_node, group=group, tasks=tasks)
             await asyncio.sleep(0)
     except Exception as ex:
         print(f"EXCEPTION at node: {pnode.path}")
-        traceback.print_exception(ex)
+        traceback.print_exception(type(ex), ex, ex.__traceback__)
     
 
-async def walk_async(root: PathType, ignore: list[str] = None, include: list[str] = None, 
+async def walk_async(root: PathType, filters: PathFilterBase | list[PathFilterBase] = None, ignore: list[str] = None, include: list[str] = None, 
                     check_parent_dirs = False, on_node: Callable[[PathNode, int], None] = None):
     if not on_node:
         raise Exception("on_node callback is required for async walk")
@@ -1035,7 +1305,7 @@ async def walk_async(root: PathType, ignore: list[str] = None, include: list[str
         pnode = path(root, root_dir=root)
         
     if pnode.exists:
-        if __emit_dirs(include, ignore):
+        if __emit_dirs(include, ignore) and is_filter_include(pnode, filters):
             if on_node:
                 on_node(pnode, 0)
 
@@ -1043,6 +1313,7 @@ async def walk_async(root: PathType, ignore: list[str] = None, include: list[str
             if pnode.is_dir:
                 await __walk_async(pnode, 
                                 root=root,
+                                filters = filters,
                                 ignore = ignore,
                                 include = include,
                                 check_parent_dirs=check_parent_dirs,
