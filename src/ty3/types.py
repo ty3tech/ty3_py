@@ -4,7 +4,12 @@ except ImportError:
     pass
 
 import traceback
-from .log import *
+
+
+def _log():
+    # imported lazily: log imports events, which imports this module
+    from . import log
+    return log
 import asyncio as aio
 from asyncio.futures import Future
 
@@ -160,7 +165,7 @@ class IDisposable:
         obj = super().__new__(cls)
         # obj.__init__(*args, **kwargs)
         if not hasattr(obj, "_is_disposed"):
-            warn(f"class {cls.__name__} does not call IDisposable.__init__")
+            _log().warn(f"class {cls.__name__} does not call IDisposable.__init__")
             obj._is_disposed = False
         return obj
     
@@ -187,7 +192,7 @@ class IDisposable:
                 if not self._on_dispose():
                     self._is_disposed = True
         except Exception as ex:
-            error(f"Error disposing object of type: {self.__class__.__name__}", ex)
+            _log().error(f"Error disposing object of type: {self.__class__.__name__}", ex)
         
     def _on_dispose(self):
         """Cleans up any resources used by the object, or manually recycles it.
@@ -205,7 +210,7 @@ class IAsyncDisposable(IDisposable):
         obj = super().__new__(cls)
         # obj.__init__(*args, **kwargs)
         if not hasattr(obj, "_is_async_disposed"):
-            warn(f"class {cls.__name__} does not call IAsyncDisposable.__init__")
+            _log().warn(f"class {cls.__name__} does not call IAsyncDisposable.__init__")
             obj._is_async_disposed = False
         return obj
     
@@ -229,7 +234,7 @@ class IAsyncDisposable(IDisposable):
     def _on_dispose(self):
         if not super()._on_dispose():
             if not self._is_async_disposed:
-                warn("running _on_dispose_async in synchronous context")
+                _log().warn("running _on_dispose_async in synchronous context")
                 task = aio.run_coroutine_threadsafe(self._on_dispose_async(), aio.get_event_loop())
                 task.result(timeout=2)
     
@@ -239,7 +244,7 @@ class IAsyncDisposable(IDisposable):
                 if not await self._on_dispose_async():
                     self._is_async_disposed = True
         except Exception as ex:
-            error(f"Error disposing object of type: {self.__class__.__name__}", ex)
+            _log().error(f"Error disposing object of type: {self.__class__.__name__}", ex)
         return self._is_async_disposed
         
     

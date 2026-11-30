@@ -226,9 +226,3 @@ class Stopwatch:
                     self.start(now)
                 return True
         return False
-
-    def elapsed(self, now: float = None) -> float:
-        """Get the elapsed time in seconds."""
-        if self.__running:
-            return (now if now else time.monotonic()) - self.__start_time
-        return self.__end_time - self.__start_time if self.__end_time > 0 else 0.0

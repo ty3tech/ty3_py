@@ -169,10 +169,10 @@ def env_get(path: str | Path = None) -> Envars | None:
         env_path: Path = Path(path) if isinstance(path, str) else path
 
     if env_path is not None:
-        if env_path.absolute() in ENV_TABLE:
+        if str(env_path.absolute()) in ENV_TABLE:
             return ENV_TABLE[str(env_path.absolute())]
         elif env_path.exists():
-            env = Envars(path=env_path)
+            env = Envars(env_path)
             if env_set(env):
                 return env
             else:
@@ -196,7 +196,7 @@ def env_set(env: Envars, overwrite = True) -> bool:
     if env.path is None:
         name = ENV_DEFAULT_KEY
     else:
-        name = str(env.path.absolute())
+        name = str(env.path.absolute)
     
     if name is None:
         raise ValueError("Cannot set environment with a None path")

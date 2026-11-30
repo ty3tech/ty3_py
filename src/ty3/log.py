@@ -1,7 +1,7 @@
 import traceback
 import sys
 import os
-from typing import Iterable, Optional, Sized, TextIO, Union
+from typing import Iterable, Optional, Sized, TextIO, TypeAlias, Union
 from enum import Enum
 from .__init__ import *
 from .events import Event
@@ -167,7 +167,7 @@ class AnsiColorRGB(AnsiStyleBase):
         super().__init__(f"38;2;{r};{g};{b}")
 
 
-type AnsiCodeType = AnsiCodeBase | AnsiStyleBase | AnsiTextMode | AnsiColorFG | AnsiColorBG | str | Iterable[AnsiCodeBase | AnsiStyleBase | AnsiTextMode | AnsiColorFG | AnsiColorBG | str]
+AnsiCodeType: TypeAlias = AnsiCodeBase | AnsiStyleBase | AnsiTextMode | AnsiColorFG | AnsiColorBG | str | Iterable[AnsiCodeBase | AnsiStyleBase | AnsiTextMode | AnsiColorFG | AnsiColorBG | str]
 
 
 class AnsiCodes:
@@ -357,10 +357,10 @@ class LogWriter:
                 msg = f"{entry.severity.name} "
 
             if cfg.print_timestamp:
-                msg = f"{entry.timestamp}: "
+                msg = f"{msg}{entry.timestamp}: "
 
             if cfg.print_name and self.name is not None:
-                msg = f"[{self.name}]"
+                msg = f"{msg}[{self.name}]"
 
             if cfg.print_source:
                 source = entry.source if entry.source else self.source
@@ -373,7 +373,7 @@ class LogWriter:
             msg = f"{msg} {entry.msg}"
 
             io = cfg.io.get(entry.severity, None) if cfg.io else None
-
+            
             if cfg.write_to_stdout:
                 if entry.severity == LogSeverities.ERROR:
                     error(msg, ex=entry.ex, trace=sys.exc_info()[2], print_stack=self.print_stack)
@@ -392,11 +392,12 @@ class LogWriter:
                 click.echo(msg, file=io, nl=entry.newline is not None and entry.newline != "", color=entry.style != None)
                 
             if self.write_to_journal and module_exists("systemd"):
-                if source is None and self.name is None:
+                log_id = self.name if self.name else entry.source if entry.source is not None else self.source if self.source else "LogWriter"
+
+                if not log_id:
                     error("LogWriter.write called without source or name, cannot write to systemd journal without identifier")
                 else:
                     try:
-                        log_id = self.name if self.name else source if source else self.source if self.source else "LogWriter"
                         if not isinstance(log_id, str):
                             log_id = str(log_id)
 
@@ -449,8 +450,8 @@ class LogWriter:
                 else:
                     log(msg, color=AnsiColorFG.DEFAULT)
 
-            if self.cfg.write_to_click and click:
-                click.echo(msg, file=io, nl=newline != None and newline != "", color=color != None)
+            if self.config.write_to_click and click:
+                click.echo(msg, file=io)
                 
             if self.write_to_journal:
                 if source is None and self.name is None:

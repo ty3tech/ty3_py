@@ -1,3 +1,4 @@
+from __future__ import annotations
 import datetime
 import enum
 import threading
@@ -618,8 +619,8 @@ class PathNode:
             nodes = self.list(filters=filters, sort=sort, ignore=ignore, include=include, recursive=recursive, check_parent_dirs=check_parent_dirs, on_node=on_node)
             return nodes[0] if len(nodes) > 0 else None
     
-    def walk(self, filters: PathFilter | list[PathFilter] = None, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
-        yield from walk(self, filters=filters, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)
+    def walk(self, filters: PathFilter | list[PathFilter] = None, ignore: list[str] = None, include: list[str] = None, recursive = True, check_parent_dirs = False, on_node = None):
+        yield from walk(self, filters=filters, ignore=ignore, include=include, recursive=recursive, check_parent_dirs=check_parent_dirs, on_node=on_node)
     
     async def walk_async(self, filters: PathFilter | list[PathFilter] = None, ignore: list[str] = None, include: list[str] = None, check_parent_dirs = False, on_node = None):
         await walk_async(self, filters=filters, ignore=ignore, include=include, check_parent_dirs=check_parent_dirs, on_node=on_node)

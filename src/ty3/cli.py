@@ -249,7 +249,7 @@ class CliApp(Application):
         cmd_invoke = CliCommandInvocation()
 
         try:
-            while self._is_alive():
+            while self._is_alive:
                 try:
                     text = input(self._prompt)
 
